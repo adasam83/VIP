@@ -64,6 +64,8 @@ characters, one of whom is their **VIP**. Capture the enemy VIP to win.
 - The sneaker leaves the area using normal movement rules, whenever its
   owning player chooses to move it out.
 
+<!-- BOARD_DIAGRAM -->
+
 ---
 
 ## 2. Setup
