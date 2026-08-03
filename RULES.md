@@ -53,7 +53,7 @@ characters, one of whom is their **VIP**. Capture the enemy VIP to win.
   sneaker may enter it).
   - Area at `(1,3)`, `(1,4)`, `(2,3)`, `(2,4)` — on the South side; only
     the North player's sneaker may enter.
-  - Area at `(7,7)`, `(7,8)`, `(8,7)`, `(8,8)` — on the North side; only
+  - Area at `(7,8)`, `(7,9)`, `(8,8)`, `(8,9)` — on the North side; only
     the South player's sneaker may enter.
 - While the enemy sneaker is standing in the sneaker area, it **cannot
   be attacked or forced into a fight**, even if an enemy piece is
