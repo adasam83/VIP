@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VIP</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+
+  <header id="topbar">
+    <h1>VIP</h1>
+    <div id="turnIndicator" class="turn-indicator"></div>
+    <div id="statusLine" class="status-line"></div>
+    <div class="topbar-actions">
+      <button id="undoBtn" class="btn" disabled>Undo</button>
+      <button id="resetBtn" class="btn btn-ghost">New Game</button>
+    </div>
+  </header>
+
+  <main id="mainArea">
+    <section id="boardWrap" class="board-wrap">
+      <div id="board" class="board"></div>
+      <div id="tokensLayer" class="tokens-layer"></div>
+
+      <div id="reserveNorthCorner" class="reserve-panel corner-tl">
+        <div class="reserve-title">South Reserve</div>
+        <div class="reserve-list" id="reserveSouthList"></div>
+      </div>
+      <div id="reserveSouthCorner" class="reserve-panel corner-br">
+        <div class="reserve-title">North Reserve</div>
+        <div class="reserve-list" id="reserveNorthList"></div>
+      </div>
+    </section>
+
+    <aside id="sidePanel" class="side-panel">
+      <div id="setupPanel" class="panel hidden">
+        <h2 id="setupTitle">Setup</h2>
+        <p class="hint">Place all 5 pieces on your home row. Click a piece below, then click a highlighted square.</p>
+        <div id="setupTray" class="tray"></div>
+        <button id="confirmSetupBtn" class="btn btn-primary" disabled>Confirm Setup</button>
+      </div>
+
+      <div id="rollOffPanel" class="panel hidden">
+        <h2>Roll to See Who Goes First</h2>
+        <div class="dice-row">
+          <div class="die-slot">
+            <div class="die-label">South</div>
+            <div id="dieSouth" class="die"></div>
+          </div>
+          <div class="die-slot">
+            <div class="die-label">North</div>
+            <div id="dieNorth" class="die"></div>
+          </div>
+        </div>
+        <p id="rollOffMsg" class="hint"></p>
+        <button id="rollOffBtn" class="btn btn-primary">Roll!</button>
+      </div>
+
+      <div id="playPanel" class="panel hidden">
+        <h2>Turn</h2>
+        <p id="turnHint" class="hint"></p>
+
+        <div class="dice-row single">
+          <div class="die-slot">
+            <div id="dieMain" class="die"></div>
+          </div>
+        </div>
+
+        <div id="actionButtons" class="action-buttons">
+          <button id="rollMoveBtn" class="btn btn-primary hidden">Roll Movement Die</button>
+          <button id="stayBtn" class="btn hidden">Stay (Don't Move)</button>
+          <button id="rescueBtn" class="btn btn-primary hidden">Attempt Rescue</button>
+          <button id="endTurnBtn" class="btn hidden">End Turn</button>
+        </div>
+
+        <div id="logPanel" class="log-panel"></div>
+      </div>
+    </aside>
+  </main>
+
+  <div id="handoffOverlay" class="overlay hidden">
+    <div class="overlay-box">
+      <h2 id="handoffTitle">Pass the device</h2>
+      <p id="handoffText"></p>
+      <button id="handoffBtn" class="btn btn-primary">Continue</button>
+    </div>
+  </div>
+
+  <div id="fightOverlay" class="overlay hidden">
+    <div class="fight-box">
+      <div class="fight-combatants">
+        <div class="fight-side">
+          <div id="fightAttackerIcon" class="fight-icon"></div>
+          <div class="fight-role">Attacker</div>
+          <div id="fightAttackerRoll" class="fight-roll"></div>
+        </div>
+        <div class="fight-vs">VS</div>
+        <div class="fight-side">
+          <div id="fightDefenderIcon" class="fight-icon"></div>
+          <div class="fight-role">Defender</div>
+          <div id="fightDefenderRoll" class="fight-roll"></div>
+        </div>
+      </div>
+      <div id="fightResultText" class="fight-result"></div>
+    </div>
+  </div>
+
+  <div id="gameOverOverlay" class="overlay hidden">
+    <div class="overlay-box">
+      <h2 id="gameOverTitle">Game Over</h2>
+      <p id="gameOverText"></p>
+      <button id="playAgainBtn" class="btn btn-primary">Play Again</button>
+    </div>
+  </div>
+
+  <div id="rescuePlaceOverlay" class="overlay hidden">
+    <div class="overlay-box">
+      <h2 id="rescuePlaceTitle">Place your pieces</h2>
+      <p id="rescuePlaceText"></p>
+    </div>
+  </div>
+
+</div>
+
+<script src="js/engine.js"></script>
+<script src="js/pieces-art.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>
