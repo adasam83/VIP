@@ -48,6 +48,7 @@
     fightAttackerRoll: document.getElementById('fightAttackerRoll'),
     fightDefenderRoll: document.getElementById('fightDefenderRoll'),
     fightResultText: document.getElementById('fightResultText'),
+    fightContinueBtn: document.getElementById('fightContinueBtn'),
 
     gameOverOverlay: document.getElementById('gameOverOverlay'),
     gameOverTitle: document.getElementById('gameOverTitle'),
@@ -57,6 +58,17 @@
 
   // ---------------- helpers ----------------
   function delay(ms) { return new Promise(r => setTimeout(r, ms)); }
+  function waitForContinue(btn) {
+    btn.classList.remove('hidden');
+    return new Promise(resolve => {
+      const handler = () => {
+        btn.removeEventListener('click', handler);
+        btn.classList.add('hidden');
+        resolve();
+      };
+      btn.addEventListener('click', handler);
+    });
+  }
   function teamLabel(team) { return team === 'south' ? 'Red (South)' : 'Blue (North)'; }
   function capitalize(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
   function describePiece(p) { return teamLabel(p.team) + ' ' + capitalize(p.type); }
@@ -588,13 +600,13 @@
     const attackerDieEl = document.createElement('div');
     attackerDieEl.className = 'die';
     dom.fightAttackerRoll.appendChild(attackerDieEl);
-    setModBadge(dom.fightAttackerRoll, E.attackModifier(attacker));
+    setModBadge(dom.fightAttackerRoll, E.attackModifier(attacker), 'atk');
     const dieA = await rollDieAnimated(attackerDieEl);
 
     const defenderDieEl = document.createElement('div');
     defenderDieEl.className = 'die';
     dom.fightDefenderRoll.appendChild(defenderDieEl);
-    setModBadge(dom.fightDefenderRoll, E.attackModifier(defender));
+    setModBadge(dom.fightDefenderRoll, E.attackModifier(defender), 'atk');
     const dieB = await rollDieAnimated(defenderDieEl);
 
     const scores = E.computeFightScores(attacker, defender, dieA, dieB);
@@ -638,7 +650,8 @@
     }
 
     applyLoserVisual(loser, outcome);
-    await delay(outcome.gameOver ? 900 : 1300);
+    await delay(500);
+    await waitForContinue(dom.fightContinueBtn);
     dom.fightOverlay.classList.add('hidden');
     syncTokens();
     return outcome;

@@ -416,6 +416,9 @@ html, body {
   font-weight: 600;
   min-height: 22px;
 }
+.fight-continue {
+  margin-top: 14px;
+}
 
 @media (max-width: 900px) {
   #mainArea { flex-direction: column; align-items: center; }
