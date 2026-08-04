@@ -2,11 +2,18 @@
   'use strict';
   const E = window.VIPEngine;
   const ART = window.VIPArt;
+  const Bot = window.VIPBot;
   const COLS = E.COLS, ROWS = E.ROWS;
+  const BOT_TEAM = E.NORTH;
+  const BOT_STEP_DELAY = 550; // ms between bot micro-actions, kept slow enough to follow along
 
   // ---------------- DOM refs ----------------
   const dom = {
     board: document.getElementById('board'),
+
+    modeSelectPanel: document.getElementById('modeSelectPanel'),
+    mode2pBtn: document.getElementById('mode2pBtn'),
+    modeBotBtn: document.getElementById('modeBotBtn'),
     tokensLayer: document.getElementById('tokensLayer'),
     turnIndicator: document.getElementById('turnIndicator'),
     statusLine: document.getElementById('statusLine'),
@@ -213,6 +220,7 @@
   // ---------------- game state ----------------
   let state = null;
   let history = [];
+  let gameMode = 'human'; // 'human' | 'bot' — set by the mode-select screen
   let tokenEls = new Map();
   let animatingRemoval = new Set();
   const ui = {
@@ -344,6 +352,7 @@
     ui.mode = 'setup';
     ui.setupTeam = team;
     ui.setupSelectedId = null;
+    dom.modeSelectPanel.classList.add('hidden');
     dom.setupPanel.classList.remove('hidden');
     dom.rollOffPanel.classList.add('hidden');
     dom.playPanel.classList.add('hidden');
@@ -412,17 +421,47 @@
     updateConfirmSetupState();
   }
 
-  dom.confirmSetupBtn.addEventListener('click', () => {
+  dom.confirmSetupBtn.addEventListener('click', async () => {
     if (ui.setupTeam === 'south') {
-      showHandoff('Pass the device to Player 2',
-        'South (Red) setup is locked in. Hand the device to the North (Blue) player, then continue to arrange their pieces.',
-        () => startSetup('north'));
+      if (gameMode === 'bot') {
+        dom.setupPanel.classList.add('hidden');
+        await botSetupPlace(BOT_TEAM);
+        startRollOff();
+      } else {
+        showHandoff('Pass the device to Player 2',
+          'South (Red) setup is locked in. Hand the device to the North (Blue) player, then continue to arrange their pieces.',
+          () => startSetup('north'));
+      }
     } else {
       showHandoff('Pass the device back',
         'North (Blue) setup is locked in. Hand the device back so both players can see the roll-off.',
         () => startRollOff());
     }
   });
+
+  // ---------------- bot: setup placement ----------------
+  async function botSetupPlace(team) {
+    dom.statusLine.textContent = teamLabel(team) + ' (bot) is arranging pieces...';
+    const homeRow = team === 'south' ? 1 : ROWS;
+    const layout = Bot.chooseSetupPlacement(state, team);
+    const placeNext = (type, col) => {
+      const piece = state.pieces.find(p => p.team === team && p.type === type && p.location === 'unplaced');
+      piece.col = col; piece.row = homeRow; piece.location = 'board';
+    };
+    const seq = [
+      ['sneaker', layout.sneaker],
+      ['doctor', layout.doctor],
+      ['vip', layout.vip],
+      ['normal', layout.normals[0]],
+      ['normal', layout.normals[1]],
+    ];
+    for (const [type, col] of seq) {
+      placeNext(type, col);
+      syncTokens();
+      await delay(320);
+    }
+    dom.statusLine.textContent = '';
+  }
 
   // ---------------- roll-off flow ----------------
   function startRollOff() {
@@ -470,6 +509,7 @@
     ui.pendingRescue = null;
     clearSquareHighlights();
     hideAllActionButtons();
+    dom.endTurnBtn.textContent = 'End Turn';
     setModBadge(dom.dieMainSlot, 0);
     renderTurnIndicator();
     dom.statusLine.textContent = '';
@@ -477,6 +517,11 @@
 
     if (state.pendingForcedFight && state.pendingForcedFight.forTeam === state.turn) {
       startForcedFight();
+      return;
+    }
+
+    if (gameMode === 'bot' && state.turn === BOT_TEAM) {
+      runBotTurn();
       return;
     }
 
@@ -576,7 +621,7 @@
       if (outcome.winnerSide === 'attacker') {
         await checkRescueAndProceed(piece);
       } else {
-        endTurn();
+        await requestEndTurn();
       }
     } else {
       await checkRescueAndProceed(piece);
@@ -748,24 +793,29 @@
       dom.turnHint.textContent = 'Rescue failed.';
       await delay(600);
     }
-    endTurn();
+    await requestEndTurn();
   });
 
-  function waitForPlacement(team, pieceType, excludeId) {
+  // Temporarily excludes `excludeId` (the piece being placed) from the board
+  // so it doesn't block its own candidate squares, then restores it.
+  function computeLegalPlacementSquares(team, pieceType, excludeId) {
     const excluded = excludeId ? getPiece(excludeId) : null;
     const prevLoc = excluded ? excluded.location : null;
     if (excluded) excluded.location = 'placing';
-    clearSquareHighlights();
     const legal = [];
     for (let row = 1; row <= ROWS; row++) {
       for (let col = 1; col <= COLS; col++) {
-        if (E.isLegalPlacementSquare(state, team, pieceType, col, row)) {
-          legal.push({ col, row });
-          squareEls.get(col + ',' + row).classList.add('placement-legal');
-        }
+        if (E.isLegalPlacementSquare(state, team, pieceType, col, row)) legal.push({ col, row });
       }
     }
     if (excluded) excluded.location = prevLoc;
+    return legal;
+  }
+
+  function waitForPlacement(team, pieceType, excludeId) {
+    clearSquareHighlights();
+    const legal = computeLegalPlacementSquares(team, pieceType, excludeId);
+    legal.forEach(sq => squareEls.get(sq.col + ',' + sq.row).classList.add('placement-legal'));
     ui.mode = 'awaiting-placement';
     return new Promise(resolve => {
       ui.onPlacementPick = (col, row) => {
@@ -776,6 +826,128 @@
         resolve({ col, row });
       };
     });
+  }
+
+  // ---------------- bot: turn orchestration ----------------
+  // Mirrors the human turn flow (select piece -> roll -> move -> resolve),
+  // but drives every decision through Bot.* instead of waiting for clicks.
+  // Every step has a short delay so the player can follow what happened.
+  async function runBotTurn() {
+    setBusy(true);
+    ui.mode = 'bot-thinking';
+    dom.turnHint.textContent = teamLabel(BOT_TEAM) + ' (bot) is choosing a piece to move...';
+    await delay(BOT_STEP_DELAY);
+
+    const piece = Bot.choosePieceToMove(state, BOT_TEAM);
+    if (!piece) { await requestEndTurn(); return; }
+
+    ui.selectedPieceId = piece.id;
+    syncTokens();
+    dom.turnHint.textContent = 'Bot selects ' + describePiece(piece) + modifierNote(piece.type) + '.';
+    setModBadge(dom.dieMainSlot, E.movementModifier(piece.type), 'move');
+    await delay(BOT_STEP_DELAY);
+
+    const val = await rollDieAnimated(dom.dieMain);
+    const allowance = E.computeAllowance(piece.type, val);
+    log(describePiece(piece) + ' rolls ' + val + modifierNote(piece.type) + ' → can move up to ' + allowance + '.');
+    await delay(300);
+
+    if (allowance === 0) {
+      dom.turnHint.textContent = 'Bot rolled ' + val + ' — no movement possible.';
+      await delay(BOT_STEP_DELAY);
+      await requestEndTurn();
+      return;
+    }
+
+    const reachable = E.computeReachableSquares(state, piece, allowance);
+    const dest = Bot.chooseDestination(state, piece, reachable, BOT_TEAM);
+
+    if (!dest) {
+      dom.turnHint.textContent = describePiece(piece) + ' stays in place.';
+      await delay(BOT_STEP_DELAY);
+      await requestEndTurn();
+      return;
+    }
+
+    reachable.forEach(sq => {
+      const el = squareEls.get(sq.col + ',' + sq.row);
+      el.classList.add('reachable');
+      if (E.adjacentEnemies(state, sq.col, sq.row, piece.team).length > 0) el.classList.add('fight-target');
+    });
+    dom.turnHint.textContent = 'Bot moves ' + describePiece(piece) + '.';
+    await delay(BOT_STEP_DELAY);
+    clearSquareHighlights();
+
+    const path = E.findPath(state, piece, dest.col, dest.row);
+    await animateMove(piece, path);
+    piece.col = dest.col; piece.row = dest.row;
+    syncTokens();
+    await botResolveArrival(piece);
+  }
+
+  async function botResolveArrival(piece) {
+    const enemies = E.adjacentEnemies(state, piece.col, piece.row, piece.team);
+    if (enemies.length > 0) {
+      let defender;
+      if (enemies.length === 1) {
+        defender = enemies[0];
+      } else {
+        dom.turnHint.textContent = 'Adjacent to ' + enemies.length + ' enemies — rolling to pick the target...';
+        setModBadge(dom.dieMainSlot, 0);
+        const die = await rollDieAnimated(dom.dieMain);
+        defender = E.selectFightTarget(state, piece.col, piece.row, piece.team, die);
+        log('Target roll: ' + die + ' → fighting ' + describePiece(defender) + '.');
+      }
+      const outcome = await runFight(piece, defender);
+      if (state.phase === 'gameover') { showGameOver(); return; }
+      if (outcome.winnerSide === 'attacker') {
+        await botCheckRescueAndProceed(piece);
+      } else {
+        await requestEndTurn();
+      }
+    } else {
+      await botCheckRescueAndProceed(piece);
+    }
+  }
+
+  async function botCheckRescueAndProceed(piece) {
+    const elig = E.jailEligibleForRescue(state, piece);
+    if (!elig || !Bot.shouldAttemptRescue(state, piece, elig)) {
+      await requestEndTurn();
+      return;
+    }
+    const freed = elig.occupants.length === 1 ? elig.occupants[0] : Bot.chooseRescueTarget(elig.occupants);
+    dom.turnHint.textContent = describePiece(piece) + ' attempts to rescue ' + describePiece(freed) + '...';
+    await delay(BOT_STEP_DELAY);
+
+    let die = null, success;
+    if (piece.type === 'doctor') {
+      success = true;
+      dom.turnHint.textContent = 'Doctor rescues automatically — no roll needed.';
+      await delay(500);
+    } else {
+      setModBadge(dom.dieMainSlot, 0);
+      die = await rollDieAnimated(dom.dieMain);
+      success = E.rescueRollSucceeds(piece.type, die);
+    }
+    log('Rescue attempt by ' + describePiece(piece) + (die ? ' (rolled ' + die + ')' : '') + ': ' + (success ? 'SUCCESS' : 'failed'), success);
+
+    if (success) {
+      const rescuerLegal = computeLegalPlacementSquares(piece.team, piece.type, piece.id);
+      const rescuerDest = Bot.choosePlacement(state, piece.team, rescuerLegal);
+      piece.col = rescuerDest.col; piece.row = rescuerDest.row;
+      syncTokens();
+      await delay(400);
+      const freedLegal = computeLegalPlacementSquares(freed.team, freed.type, freed.id);
+      const freedDest = Bot.choosePlacement(state, freed.team, freedLegal);
+      E.performRescue(state, freed, rescuerDest, freedDest);
+      syncTokens();
+      log(describePiece(freed) + ' is free!', true);
+      await delay(400);
+    } else {
+      await delay(400);
+    }
+    await requestEndTurn();
   }
 
   // ---------------- forced counter-fight ----------------
@@ -791,7 +963,7 @@
     await delay(500);
     const outcome = await runFight(forced, standing);
     if (state.phase === 'gameover') { showGameOver(); return; }
-    endTurn();
+    await requestEndTurn();
   }
 
   // ---------------- token / square click dispatch ----------------
@@ -822,7 +994,9 @@
     else if (ui.mode === 'awaiting-placement' && ui.onPlacementPick) ui.onPlacementPick(col, row);
   });
 
-  dom.endTurnBtn.addEventListener('click', () => endTurn());
+  dom.endTurnBtn.addEventListener('click', () => {
+    if (ui.mode === 'turn-end-ready' || ui.mode === 'rescue-decision') endTurn();
+  });
 
   function endTurn() {
     ui.selectedPieceId = null;
@@ -833,6 +1007,22 @@
     if (state.phase === 'gameover') { showGameOver(); return; }
     state.turn = E.otherTeam(state.turn);
     beginTurn();
+  }
+
+  // Ends the current turn, but if it's the bot's turn in bot-mode, first
+  // relabels the End Turn button to "Continue" and waits for the human to
+  // click it — keeps the bot's turn from blitzing straight into the next
+  // one and gives the player a paced checkpoint to review what happened.
+  async function requestEndTurn() {
+    if (gameMode === 'bot' && state.turn === BOT_TEAM) {
+      dom.rescueBtn.classList.add('hidden');
+      dom.turnHint.textContent = "Bot's turn is complete. Click Continue when you're ready.";
+      dom.endTurnBtn.textContent = 'Continue';
+      ui.mode = 'bot-turn-end';
+      await waitForContinue(dom.endTurnBtn);
+      dom.endTurnBtn.textContent = 'End Turn';
+    }
+    endTurn();
   }
 
   // ---------------- undo / reset ----------------
@@ -885,8 +1075,27 @@
     dom.handoffOverlay.classList.add('hidden');
     updateUndoButton();
     syncReservePanels();
-    startSetup('south');
+    showModeSelect();
   }
+
+  // ---------------- mode select ----------------
+  function showModeSelect() {
+    dom.setupPanel.classList.add('hidden');
+    dom.rollOffPanel.classList.add('hidden');
+    dom.playPanel.classList.add('hidden');
+    dom.modeSelectPanel.classList.remove('hidden');
+    dom.statusLine.textContent = 'Choose how you want to play.';
+  }
+
+  dom.mode2pBtn.addEventListener('click', () => {
+    gameMode = 'human';
+    startSetup('south');
+  });
+
+  dom.modeBotBtn.addEventListener('click', () => {
+    gameMode = 'bot';
+    startSetup('south');
+  });
 
   // ---------------- init ----------------
   buildBoardSquares();

@@ -35,6 +35,15 @@
     </section>
 
     <aside id="sidePanel" class="side-panel">
+      <div id="modeSelectPanel" class="panel">
+        <h2>How do you want to play?</h2>
+        <p class="hint">Choose your opponent before setting up the board.</p>
+        <div class="mode-choices">
+          <button id="mode2pBtn" class="btn btn-primary mode-choice-btn">2 Players<span class="mode-choice-sub">Pass &amp; play on this device</span></button>
+          <button id="modeBotBtn" class="btn btn-primary mode-choice-btn">Vs Bot<span class="mode-choice-sub">You play South, the bot plays North</span></button>
+        </div>
+      </div>
+
       <div id="setupPanel" class="panel hidden">
         <h2 id="setupTitle">Setup</h2>
         <p class="hint">Place all 5 pieces on your home row. Click a piece below, then click a highlighted square.</p>
@@ -127,6 +136,7 @@
 
 <script src="js/engine.js"></script>
 <script src="js/pieces-art.js"></script>
+<script src="js/bot.js"></script>
 <script src="js/main.js"></script>
 </body>
 </html>
