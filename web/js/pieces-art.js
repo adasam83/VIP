@@ -78,28 +78,43 @@
     return base(inner, team);
   }
 
+  let sneakerClipCounter = 0;
+
   function sneakerSVG(team) {
     const c = TEAM_COLORS[team];
+    const uid = 'sneakerClip' + (sneakerClipCounter++);
+    const bodyPath = 'M31 50 Q50 40 69 50 L72 84 Q50 92 28 84 Z';
+    // classic cat-burglar shirt: horizontal black/white stripes, clipped to the body silhouette
     const stripes = [];
-    for (let i = 0; i < 5; i++) {
-      stripes.push('<rect x="' + (30 + i * 8) + '" y="48" width="4" height="38" fill="#111"/>');
+    const stripeH = 6;
+    for (let i = 0, y = 46; y < 90; i++, y += stripeH) {
+      stripes.push('<rect x="20" y="' + y + '" width="60" height="' + stripeH + '" fill="' + (i % 2 === 0 ? '#111111' : '#f7f7f2') + '"/>');
     }
     const inner =
-      '<rect x="38" y="76" width="9" height="14" rx="2" fill="#111"/>' +
-      '<rect x="53" y="76" width="9" height="14" rx="2" fill="#111"/>' +
-      // striped body
-      '<path d="M31 50 Q50 40 69 50 L72 84 Q50 92 28 84 Z" fill="#f4f0e8"/>' +
-      '<g clip-path="url(#none)">' + stripes.join('') + '</g>' +
-      // team colored belt
+      '<defs><clipPath id="' + uid + '"><path d="' + bodyPath + '"/></clipPath></defs>' +
+      // dark trousers
+      '<rect x="38" y="76" width="9" height="14" rx="2" fill="#1a1a1a"/>' +
+      '<rect x="53" y="76" width="9" height="14" rx="2" fill="#1a1a1a"/>' +
+      // striped shirt, clipped to the torso silhouette
+      '<path d="' + bodyPath + '" fill="#f7f7f2"/>' +
+      '<g clip-path="url(#' + uid + ')">' + stripes.join('') + '</g>' +
+      '<path d="' + bodyPath + '" fill="none" stroke="#111" stroke-width="1.5"/>' +
+      // team-colored sash so the two sides stay distinguishable
       '<rect x="30" y="66" width="40" height="6" fill="' + c.main + '"/>' +
-      // arms
-      '<rect x="22" y="52" width="10" height="26" rx="4" fill="#f4f0e8"/>' +
-      '<rect x="68" y="52" width="10" height="26" rx="4" fill="#f4f0e8"/>' +
-      // sack head with drawstring, no face (thief look)
-      '<circle cx="50" cy="33" r="16" fill="#d8c9a3"/>' +
-      '<path d="M34 33 Q50 20 66 33 Q50 44 34 33" fill="#cbb98d" stroke="#a89468" stroke-width="1"/>' +
-      '<rect x="34" y="38" width="32" height="5" rx="2" fill="#a89468"/>' +
-      '<circle cx="50" cy="20" r="3" fill="#a89468"/>';
+      // black sleeves + gloved hands (modern-thief look)
+      '<rect x="22" y="52" width="10" height="26" rx="4" fill="#161616"/>' +
+      '<rect x="68" y="52" width="10" height="26" rx="4" fill="#161616"/>' +
+      '<circle cx="27" cy="79" r="6" fill="#0a0a0a"/>' +
+      '<circle cx="73" cy="79" r="6" fill="#0a0a0a"/>' +
+      // swag sack slung at the hip
+      '<circle cx="21" cy="62" r="8" fill="#3a2a1a" stroke="#1e140c" stroke-width="1.5"/>' +
+      '<rect x="17" y="52" width="4" height="12" fill="#3a2a1a"/>' +
+      // balaclava head with eye slit — no visible face, modern thief silhouette
+      '<circle cx="50" cy="33" r="16" fill="#101010"/>' +
+      '<path d="M34 25 Q50 13 66 25 Q50 19 34 25" fill="#0a0a0a"/>' +
+      '<rect x="35" y="30" width="30" height="7" rx="3" fill="#161616"/>' +
+      '<rect x="38" y="31" width="9" height="5" rx="1.5" fill="#f7f7f2"/>' +
+      '<rect x="53" y="31" width="9" height="5" rx="1.5" fill="#f7f7f2"/>';
     return base(inner, team);
   }
 

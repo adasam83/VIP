@@ -389,7 +389,9 @@
 
   function isSetupSquareLegal(col, row, team) {
     const homeRow = team === SOUTH ? 1 : ROWS;
-    return row === homeRow && col >= 1 && col <= COLS;
+    if (row !== homeRow || col < 1 || col > COLS) return false;
+    if (jailAt(col, row)) return false; // never place your own pieces on a jail square
+    return true;
   }
 
   global.VIPEngine = {

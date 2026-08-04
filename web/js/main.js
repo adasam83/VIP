@@ -29,6 +29,7 @@
 
     playPanel: document.getElementById('playPanel'),
     turnHint: document.getElementById('turnHint'),
+    dieMainSlot: document.getElementById('dieMainSlot'),
     dieMain: document.getElementById('dieMain'),
     rollMoveBtn: document.getElementById('rollMoveBtn'),
     stayBtn: document.getElementById('stayBtn'),
@@ -63,6 +64,21 @@
     const m = E.movementModifier(type);
     if (m === 0) return '';
     return ' (' + (m > 0 ? '+' + m : m) + ' move)';
+  }
+
+  // Shows/clears a small "+1 move" style badge pinned to the corner of a die.
+  function setModBadge(container, mod, label) {
+    let badge = container.querySelector('.die-mod');
+    if (!mod) {
+      if (badge) badge.remove();
+      return;
+    }
+    if (!badge) {
+      badge = document.createElement('div');
+      badge.className = 'die-mod';
+      container.appendChild(badge);
+    }
+    badge.textContent = (mod > 0 ? '+' + mod : mod) + (label ? ' ' + label : '');
   }
 
   function squareRect(col, row) {
@@ -107,7 +123,7 @@
   }
 
   function rollDieAnimated(el, durationMs) {
-    durationMs = durationMs || 650;
+    durationMs = durationMs || 1000;
     ensureDiePips(el);
     el.classList.add('rolling');
     return new Promise(resolve => {
@@ -349,6 +365,7 @@
     if (!ui.setupSelectedId) return;
     const homeRow = ui.setupTeam === 'south' ? 1 : ROWS;
     for (let col = 1; col <= COLS; col++) {
+      if (!E.isSetupSquareLegal(col, homeRow, ui.setupTeam)) continue;
       if (!E.getPieceAt(state, col, homeRow)) {
         const el = squareEls.get(col + ',' + homeRow);
         el.classList.add('reachable');
@@ -362,8 +379,8 @@
   }
 
   function handleSetupSquareClick(col, row) {
-    const homeRow = ui.setupTeam === 'south' ? 1 : ROWS;
-    if (row !== homeRow || !ui.setupSelectedId) return;
+    if (!ui.setupSelectedId) return;
+    if (!E.isSetupSquareLegal(col, row, ui.setupTeam)) return;
     if (E.getPieceAt(state, col, row)) return;
     const piece = getPiece(ui.setupSelectedId);
     piece.col = col; piece.row = row; piece.location = 'board';
@@ -441,6 +458,7 @@
     ui.pendingRescue = null;
     clearSquareHighlights();
     hideAllActionButtons();
+    setModBadge(dom.dieMainSlot, 0);
     renderTurnIndicator();
     dom.statusLine.textContent = '';
     syncTokens();
@@ -467,6 +485,7 @@
     syncTokens();
     const piece = getPiece(id);
     dom.turnHint.textContent = 'Selected ' + describePiece(piece) + modifierNote(piece.type) + '. Roll to see how far it can move.';
+    setModBadge(dom.dieMainSlot, E.movementModifier(piece.type), 'move');
     dom.rollMoveBtn.classList.remove('hidden');
     ui.mode = 'await-roll';
   }
@@ -535,6 +554,7 @@
         defender = enemies[0];
       } else {
         dom.turnHint.textContent = 'Adjacent to ' + enemies.length + ' enemies — rolling to pick the target...';
+        setModBadge(dom.dieMainSlot, 0);
         const die = await rollDieAnimated(dom.dieMain);
         defender = E.selectFightTarget(state, piece.col, piece.row, piece.team, die);
         log('Target roll: ' + die + ' → fighting ' + describePiece(defender) + '.');
@@ -568,12 +588,14 @@
     const attackerDieEl = document.createElement('div');
     attackerDieEl.className = 'die';
     dom.fightAttackerRoll.appendChild(attackerDieEl);
-    const dieA = await rollDieAnimated(attackerDieEl, 550);
+    setModBadge(dom.fightAttackerRoll, E.attackModifier(attacker));
+    const dieA = await rollDieAnimated(attackerDieEl);
 
     const defenderDieEl = document.createElement('div');
     defenderDieEl.className = 'die';
     dom.fightDefenderRoll.appendChild(defenderDieEl);
-    const dieB = await rollDieAnimated(defenderDieEl, 550);
+    setModBadge(dom.fightDefenderRoll, E.attackModifier(defender));
+    const dieB = await rollDieAnimated(defenderDieEl);
 
     const scores = E.computeFightScores(attacker, defender, dieA, dieB);
     const aMod = E.attackModifier(attacker), dMod = E.attackModifier(defender);
@@ -590,7 +612,7 @@
       const fateDieEl = document.createElement('div');
       fateDieEl.className = 'die';
       dom.fightAttackerRoll.appendChild(fateDieEl);
-      deathDie = await rollDieAnimated(fateDieEl, 550);
+      deathDie = await rollDieAnimated(fateDieEl);
     }
 
     const outcome = E.applyFightOutcome(state, attacker, defender, scores.winnerSide, deathDie);
@@ -693,6 +715,7 @@
       await delay(700);
     } else {
       dom.turnHint.textContent = 'Rolling for rescue (' + (piece.type === 'vip' ? '3–6 succeeds' : '5–6 succeeds') + ')...';
+      setModBadge(dom.dieMainSlot, 0);
       die = await rollDieAnimated(dom.dieMain);
       success = E.rescueRollSucceeds(piece.type, die);
     }
@@ -763,7 +786,8 @@
     const piece = getPiece(pieceId);
     if (ui.mode === 'setup') {
       handleSetupTokenClick(piece);
-    } else if (ui.mode === 'select-piece') {
+    } else if (ui.mode === 'select-piece' || ui.mode === 'await-roll') {
+      // Free to (re)select any of your own pieces up until the movement die is rolled.
       if (piece.team === state.turn && piece.location === 'board') selectPiece(pieceId);
     } else if (ui.mode === 'choose-rescue-target') {
       if (piece.location === 'jail' && ui.onJailPick &&

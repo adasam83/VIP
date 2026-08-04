@@ -292,8 +292,24 @@ html, body {
   margin: 16px 0;
 }
 .dice-row.single { justify-content: center; }
-.die-slot { text-align: center; }
+.die-slot { text-align: center; position: relative; }
 .die-label { font-size: 12px; color: var(--text-dim); margin-bottom: 6px; }
+
+.die-mod {
+  position: absolute;
+  top: -10px;
+  right: -8px;
+  background: var(--accent);
+  color: #201400;
+  font-weight: 700;
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 10px;
+  box-shadow: 0 2px 5px rgba(0,0,0,0.4);
+  white-space: nowrap;
+  z-index: 2;
+  pointer-events: none;
+}
 
 .die {
   width: 56px; height: 56px;
@@ -392,7 +408,7 @@ html, body {
 .fight-icon svg { width: 100%; height: 100%; }
 .fight-icon.clash { animation: shake 0.4s ease; }
 .fight-role { font-size: 11px; color: var(--text-dim); text-transform: uppercase; }
-.fight-roll { font-size: 20px; font-weight: 700; margin-top: 4px; min-height: 26px; }
+.fight-roll { font-size: 20px; font-weight: 700; margin-top: 4px; min-height: 26px; position: relative; display: inline-block; }
 .fight-vs { font-size: 22px; font-weight: 800; color: var(--accent); }
 .fight-result {
   margin-top: 16px;
