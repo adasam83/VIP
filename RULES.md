@@ -1,7 +1,12 @@
 # VIP — Game Rules
 
-A 2-player grid strategy board game. Each player commands a squad of five
-characters, one of whom is their **VIP**. Capture the enemy VIP to win.
+A grid strategy board game. Each player commands a squad of five characters,
+one of whom is their **VIP**. Capture the enemy VIP to win.
+
+The rules in §§1–5 are the **Classic** map: two players, one 8×11 board.
+Before a game starts, the players vote for a map (§6). Classic is one of
+eight maps. The other seven change the board, and some change how a fight
+or a capture is resolved. Where a variant is silent, Classic rules apply.
 
 > This document folds in a number of clarifying rulings (marked **Ruling**)
 > made to resolve ambiguities in the original rules description. Anything
@@ -10,6 +15,9 @@ characters, one of whom is their **VIP**. Capture the enemy VIP to win.
 ---
 
 ## 1. Board
+
+Classic uses one board. Variant maps in §6 reuse this coordinate system
+unless a map says otherwise.
 
 - The board is a grid **8 squares wide** by **11 squares tall**.
 - Columns are numbered 1–8 (left to right); rows are numbered 1–11
@@ -265,4 +273,310 @@ negative, or above 6, and are compared as-is.
 - **On failure:** nothing moves. The rescuer's piece simply remains on
   the square it moved to this turn, the captured piece stays in jail,
   and the turn passes to the opponent.
+
+---
+
+## 6. Map voting and variant maps
+
+### 6.1 Choosing a map
+
+A game is always one of these eight maps: **Classic**, **Flag**, **Maze**,
+**Lava Bridge**, **Volcano**, **Portal**, **Underground**, and
+**Four-Player**.
+
+Before setup, each side votes for one map.
+
+- In a local two-player game, Player 1 (South) votes first. The device is
+  then passed, and Player 2 (North) votes without being shown Player 1's
+  choice.
+- Against a CPU, the human votes and the CPU votes as well. The CPU's
+  vote is a uniform random map. It is revealed together with the human's
+  vote.
+- If both votes name the same map, that map is played.
+- If the votes differ, one of the two voted maps is chosen with equal
+  probability (a coin flip). Both votes, and which map won, are shown
+  before setup begins.
+
+**Ruling:** Four-Player is the only map with more than two sides. When it
+wins the vote, two CPU players are added so the match has four sides.
+South (bottom) and, in a local two-player game, North (top) stay human.
+West and East are CPUs. Against a CPU from the start, North is a CPU too,
+so the human plays South against three CPUs. Turn order around the board
+is South → East → North → West.
+
+Sections 6.2–6.7 use the same coordinates as the rest of these rules:
+column 1–8 from left to right, **row 1 at the bottom** (South / Player 1),
+**row 11 at the top** (North / Player 2), river on row 6. On screen, row
+11 is the top edge. Four-Player (§6.8) is larger and numbers rows from
+the top; that exception is called out there.
+
+Anything a variant does not change still follows §§1–5. In particular,
+movement is still orthogonal, occupied squares still block, and a fight
+still stops movement.
+
+### 6.2 Flag
+
+Two win conditions: capture the enemy VIP (§4.2), **or** have any of your
+pieces stand orthogonally **or diagonally** next to the enemy flag.
+Standing on the enemy flag counts as well. Diagonals count only for this
+flag check, not for fights or rescues.
+
+Layout, in addition to the ordinary river on row 6:
+
+- North flag at `(8, 11)`. South flag at `(1, 1)`.
+- North jail, `(7, 10)` and `(8, 10)`, holds pieces captured by North.
+- South jail, `(1, 2)` and `(2, 2)`, holds pieces captured by South.
+- North sneaker area, the 2×2 at columns 2–3 and rows 10–11. Only the
+  South sneaker may enter.
+- South sneaker area, the 2×2 at columns 6–7 and rows 1–2. Only the
+  North sneaker may enter.
+
+**Ruling:**
+
+- No piece may move onto or be placed on **its own** flag, during setup
+  or later. The enemy flag is not blocked that way; reaching it wins.
+- A VIP may not enter the three on-board squares that touch its own flag
+  (orthogonal and diagonal). For the North flag those are `(7, 11)`,
+  `(7, 10)`, and `(8, 10)`. For the South flag those are `(1, 2)`,
+  `(2, 2)`, and `(2, 1)`. Other pieces of that side may stand there, which
+  blocks the enemy from using that square to touch the flag.
+
+### 6.3 Maze
+
+The river is the ordinary Classic river. Walls are impassable edges
+between orthogonally adjacent squares. Nobody may move across a wall, and
+nobody may fight across one. Movement stays orthogonal, so a piece cannot
+slip diagonally through a corner where walls meet.
+
+Jails (barred 2×1, impassable like any jail):
+
+- North jail: `(1, 9)` and `(2, 9)`.
+- South jail: `(7, 3)` and `(8, 3)`.
+
+Sneaker areas (1×2, touching the river). Their borders are ordinary
+sneaker-area edges, not walls, so the eligible sneaker walks in and out
+normally:
+
+- On the North side, column 8, rows 7–8. Only the South sneaker may enter.
+- On the South side, column 1, rows 4–5. Only the North sneaker may enter.
+
+Walls in the North half (rows 7–11). A horizontal wall is the edge between
+the two named rows, in the named columns. A vertical wall is the edge
+between the two named columns, on the named row.
+
+- Between rows 11 and 10: columns 1, 2, 3, and 5.
+- Between rows 10 and 9: columns 3 and 7.
+- Between rows 9 and 8: columns 3 and 4. (Columns 1–2 on this line are the
+  jail boundary, not an extra wall.)
+- Between rows 8 and 7: columns 2, 5, and 6.
+- Between columns 1 and 2: row 7.
+- Between columns 3 and 4: row 8.
+- Between columns 4 and 5: rows 9 and 7.
+- Between columns 5 and 6: rows 10, 9, and 8.
+- Between columns 6 and 7: row 9.
+- Between columns 7 and 8: row 10. (Rows 7–8 between columns 7 and 8 are
+  the sneaker-area border, not walls.)
+
+The South half (rows 1–5) is the 180° rotation of that half: every wall
+endpoint `(c, r)` is copied to `(9-c, 12-r)`. Row 6 has no walls.
+
+### 6.4 Lava Bridge
+
+Row 6 is not a Classic river. It can be entered.
+
+- **Lava** (orange): row 6, columns 1–3 and 6–8. Stepping onto lava
+  immediately sends that piece to the opponent's jail (or the reserve, if
+  that jail is full). A VIP that steps onto lava loses at once, the same
+  as a VIP capture. There is no fight and no death roll. Lava is not a
+  square you can pass through; the piece is removed on entry.
+- **Bridge** (brown): row 6, columns 4–5. These two squares are the only
+  safe crossing. They are ordinary landable squares.
+
+Jails, each a vertical 2×1 on a side edge:
+
+- North jail: `(1, 8)` and `(1, 9)`.
+- South jail: `(8, 3)` and `(8, 4)`.
+
+Sneaker areas, each a horizontal 2×1 beside the crossing:
+
+- North side, `(6, 7)` and `(7, 7)`. Only the South sneaker may enter.
+- South side, `(2, 5)` and `(3, 5)`. Only the North sneaker may enter.
+
+**Bridge combat** (also used by Volcano, §6.5, for row 6):
+
+- If both pieces are on row 6 and the attack scores are equal, **roll the
+  fight again**. There is no home-side tie-break on a double row-6 fight.
+- If one piece is on row 6 and the other is not, the fight is treated as
+  happening on the **off-row piece's side** (the territory that piece is
+  actually standing in). The tie-break is that side's home piece.
+- A VIP standing on row 6 gets **+1 attack**, not +2, even when the fight
+  is counted as the opponent's side. A VIP off row 6 uses the ordinary
+  +1 / +2 modifier.
+
+### 6.5 Volcano
+
+There is no Classic river. Orange squares are walkable and hazardous.
+Stepping onto one rolls a die immediately:
+
+- **5 or 6:** the volcano erupts. The piece is **killed** (removed
+  permanently, not jailed). If it is a VIP, that player loses.
+- **1–4:** the piece survives and the move continues, including further
+  orange squares, each of which is rolled separately.
+
+Orange squares:
+
+- Singles: `(3, 11)`, `(5, 9)`, `(4, 3)`, `(6, 1)`.
+- Row 7: columns 1, 4, 5, 6, and 8. Columns 2, 3, and 7 are safe.
+- Row 6: every column.
+- Row 5: columns 1, 2, 3, 5, 6, and 7. Columns 4 and 8 are safe.
+
+A phoenix mark is drawn in the middle of the orange band. It does not
+occupy a square and does not change movement.
+
+Jails, barred 2×1 in the back corners (those squares are not part of the
+home row's free placements):
+
+- North jail: `(1, 11)` and `(1, 10)`.
+- South jail: `(8, 1)` and `(8, 2)`.
+
+Sneaker areas, 2×2:
+
+- North side, columns 7–8, rows 9–10. Only the South sneaker may enter.
+- South side, columns 1–2, rows 2–3. Only the North sneaker may enter.
+
+Fights that involve **row 6** use Lava Bridge combat (§6.4): both pieces
+on row 6 re-roll a draw; one piece on row 6 counts the fight as the other
+piece's side; a VIP on row 6 gets +1 attack instead of +2.
+
+### 6.6 Portal
+
+The grey river is impassable as a place to stand. Row 6 is still crossed
+with the ordinary free hop, **except** the edge blocks, which seal the
+side columns: `(1, 5)`, `(1, 7)`, `(8, 5)`, and `(8, 7)` cannot be entered
+or hopped through. Columns 2–7 still hop row 6 normally.
+
+- **Portals** at `(1, 8)` and `(8, 4)`. Only a **VIP** or a **Doctor** uses
+  them. Stepping onto one portal moves that piece to the other portal.
+  - If the far portal is empty, the piece arrives there. Enemies adjacent
+    to the arrival square trigger an ordinary fight.
+  - If a friendly piece is on the far portal, the step is illegal.
+  - If an enemy is on the far portal, stepping onto the near portal starts
+    a fight with that enemy. The mover does not share the far square. If
+    the mover wins and the enemy leaves the square, the mover then
+    finishes the crossing. If the mover loses, the mover is captured from
+    the near portal and does not cross.
+  - Any other piece may stand on a portal square; it does not teleport.
+- **VIP areas**, 2×2. **Ruling:** only that side's VIP may enter its own
+  area. Every other piece treats it as impassable. North's area is columns
+  4–5, rows 8–9. South's area is columns 4–5, rows 3–4. Outside those
+  squares, normal pieces follow the ordinary board rules.
+- **Public sneaker areas**, 2×1. Any sneaker, of either side, may enter
+  either area. North's box is `(4, 7)` and `(5, 7)`. South's box is
+  `(4, 5)` and `(5, 5)`.
+  - Two sneakers inside the **same** public box can fight each other.
+  - A sneaker inside a public box and a piece outside it cannot fight,
+    even when they are orthogonally adjacent. Movement does not stop for
+    that outside piece. This replaces ordinary one-way sneaker-area
+    protection for these boxes only.
+
+Jails, 1×2 in the back corners:
+
+- North jail: `(8, 11)` and `(8, 10)`.
+- South jail: `(1, 1)` and `(1, 2)`.
+
+### 6.7 Underground
+
+Two full 8×11 boards are in play at once: **Overground** and
+**Underground**. Each has an ordinary river on row 6. All pieces start
+Overground, and setup happens only Overground.
+
+**Ladders** sit on both levels at `(6, 9)` and `(3, 3)`. Stepping onto a
+ladder moves the piece to the same square on the other level. The crossing
+costs one movement point, like any other step, and then the move can
+continue from the arrival square. A friend on the far ladder blocks the
+step. An enemy on the far ladder is fought the same way as an occupied
+portal (§6.6): win, and you finish the crossing; lose, and you are
+captured without switching level.
+
+- While **Underground**, the Sneaker has no −1 movement modifier. It moves
+  as a normal piece. Back Overground, the −1 returns. The modifier is the
+  one in force when the movement die is rolled.
+- Underground has no jails and no sneaker areas, so a sneaker there is not
+  protected.
+- A capture that sends a piece to jail, including a capture that happens
+  Underground, places that piece in the captor's jail on **Overground**.
+
+Overground zones:
+
+- North jail, centered on the back row: `(4, 11)` and `(5, 11)`.
+- South jail: `(4, 1)` and `(5, 1)`.
+- Two sneaker areas on the North side, both open to the South sneaker:
+  column 1 rows 7–8, and column 8 rows 7–8.
+- Two sneaker areas on the South side, both open to the North sneaker:
+  column 1 rows 4–5, and column 8 rows 4–5.
+
+### 6.8 Four-Player
+
+**This map numbers rows from the top.** Row 1 is the top edge (North's
+back rank). Row 16 is the bottom edge (South's back rank). Columns still
+run 1–16 from left to right. The other maps in this document do not use
+this orientation.
+
+The board is a cross. The four 4×4 corners are not part of the board:
+
+- rows 1–4, columns 1–4 and 13–16
+- rows 13–16, columns 1–4 and 13–16
+
+What remains is a central 8×8 (rows 5–12, columns 5–12) plus four wings:
+
+- North (Player 2): rows 1–4, columns 5–12. Sets up on row 1.
+- South (Player 1): rows 13–16, columns 5–12. Sets up on row 16.
+- West (Player 3): rows 5–12, columns 1–4. Sets up on column 1.
+- East (Player 4): rows 5–12, columns 13–16. Sets up on column 16.
+
+Each wing has the usual five-piece squad. Jail squares on a home edge
+cannot be used for setup.
+
+**Rivers** in the central 8×8 are grey and cannot be landed on. Crossing
+one is a free hop in the direction of movement, as on Classic, except the
+center:
+
+- The 2×2 at rows 8–9, columns 8–9 is **one** river. A piece that steps
+  into it hops straight across the whole block and comes out the far side.
+- Four diagonal lines of single river squares run from that block toward
+  the corners of the central 8×8: `(5,5) (6,6) (7,7)`;
+  `(12,5) (11,6) (10,7)`; `(5,12) (6,11) (7,10)`;
+  `(12,12) (11,11) (10,10)`. Each is hopped like a one-square river.
+
+**Zones**, placed with 90° rotational symmetry. A sneaker area works like
+Classic: any enemy sneaker may enter it, and the owner's own sneaker may
+not. While inside, that sneaker cannot be attacked from outside.
+
+- Sneaker areas, 2×2: North columns 11–12 rows 3–4; South columns 5–6
+  rows 13–14; West columns 3–4 rows 5–6; East columns 13–14 rows 11–12.
+- Jails, 2×1: North columns 5–6 row 1; South columns 11–12 row 16; West
+  column 1 rows 11–12; East column 16 rows 5–6.
+
+**Territory** (for the VIP's +1/+2 modifier and for tie-breaks) is that
+player's wing, plus the quadrant of the center on their side of the
+diagonal rivers. A VIP on their own territory has +1 attack; elsewhere,
++2.
+
+**Ruling (tie-break):** if exactly one fighter is on their own territory,
+that fighter wins a tied score. If neither is (both are invading a third
+player's ground), the defender wins the tie.
+
+**Jails:** a fight that jails an enemy sends that enemy to the **winner's
+own** jail, never to another player's. Each jail still holds two; further
+captures by that player wait in that captive's reserve until a slot in
+that jail opens.
+
+**Eliminating a player:** capturing or killing their VIP removes that VIP
+and removes every jailed, reserved, or already-dead piece of that player.
+Every piece of theirs that is still alive on the board **joins the
+conqueror's side** immediately (same type, new team). The match continues.
+Turns skip eliminated players. The last player with a VIP wins.
+
+Rescue, forced counter-fights, and movement otherwise follow §§3–5, with
+"your side of the river" meaning your own territory on this board.
 

@@ -1,61 +1,217 @@
 // VIP game rules engine — pure logic, no DOM access.
-// Coordinates: (col, row), col 1-8 left->right, row 1-11 bottom->top.
+// Coordinates for 8×11 maps: (col, row), col 1–8 left→right, row 1–11 bottom→top.
+// The four-player map uses row 1 at the top. See maps.js.
 // Exposed as window.VIPEngine.
 
 (function (global) {
   'use strict';
 
-  const COLS = 8, ROWS = 11, RIVER_ROW = 6;
-  const SOUTH = 'south', NORTH = 'north';
+  const Maps = global.VIPMaps;
+  const SOUTH = 'south', NORTH = 'north', WEST = 'west', EAST = 'east';
   const TYPES = ['vip', 'doctor', 'sneaker', 'normal'];
+  const NEIGHBOR_ORDER = [[0, 1], [1, 0], [0, -1], [-1, 0]]; // N, E, S, W (row+ is north on 8×11)
 
-  const JAILS = {
-    // jail physically on the south side; holds pieces captured from north
-    southSide: { id: 'southSide', squares: [[7, 1], [8, 1]], holds: NORTH },
-    // jail physically on the north side; holds pieces captured from south
-    northSide: { id: 'northSide', squares: [[1, 11], [2, 11]], holds: SOUTH },
-  };
+  const CLASSIC = Maps.BY_ID.classic;
+  const COLS = CLASSIC.cols;
+  const ROWS = CLASSIC.rows;
+  const RIVER_ROW = 6;
 
-  const SNEAKER_AREAS = [
-    // on the south side; only the north player's sneaker may enter
-    { id: 'southArea', squares: [[1, 3], [1, 4], [2, 3], [2, 4]], eligible: NORTH },
-    // on the north side; only the south player's sneaker may enter
-    { id: 'northArea', squares: [[7, 8], [7, 9], [8, 8], [8, 9]], eligible: SOUTH },
-  ];
+  function mapById(id) { return Maps.BY_ID[id] || CLASSIC; }
+  function mapOf(state) { return mapById(state && state.mapId); }
 
-  function otherTeam(team) { return team === SOUTH ? NORTH : SOUTH; }
+  function k(c, r) { return c + ',' + r; }
+  function wk(c1, r1, c2, r2) { return Maps.wk(c1, r1, c2, r2); }
 
-  function key(col, row) { return col + ',' + row; }
-
-  function inBounds(col, row) { return col >= 1 && col <= COLS && row >= 1 && row <= ROWS; }
-
-  function territoryOf(row) {
-    if (row <= 5) return SOUTH;
-    if (row >= 7) return NORTH;
-    return null; // river, no piece ever stands here
+  function otherTeam(team) {
+    if (team === SOUTH) return NORTH;
+    if (team === NORTH) return SOUTH;
+    if (team === WEST) return EAST;
+    if (team === EAST) return WEST;
+    return null;
   }
 
-  function jailAt(col, row) {
-    for (const k in JAILS) {
-      const j = JAILS[k];
+  function nextTeam(state, team) {
+    const order = mapOf(state).turnOrder;
+    const eliminated = state.eliminated || [];
+    let i = order.indexOf(team);
+    if (i < 0) i = 0;
+    for (let n = 0; n < order.length; n++) {
+      i = (i + 1) % order.length;
+      if (!eliminated.includes(order[i])) return order[i];
+    }
+    return null;
+  }
+
+  function levelOf(pieceOrLevel) {
+    if (!pieceOrLevel) return 'over';
+    if (typeof pieceOrLevel === 'string') return pieceOrLevel;
+    return pieceOrLevel.level || 'over';
+  }
+
+  function inBoard(map, col, row) {
+    if (col < 1 || row < 1 || col > map.cols || row > map.rows) return false;
+    if (map.void && map.void.has(k(col, row))) return false;
+    return true;
+  }
+
+  function inBounds(col, row, state) {
+    return inBoard(state ? mapOf(state) : CLASSIC, col, row);
+  }
+
+  function has(set, col, row) { return !!(set && set.has(k(col, row))); }
+
+  function isHopRiver(map, col, row) { return has(map.hopRiver, col, row); }
+  function isSolidRiver(map, col, row) { return has(map.solidRiver, col, row); }
+  function isCenter(map, col, row) { return has(map.centerBlock, col, row); }
+  function isLava(map, col, row) { return has(map.lava, col, row); }
+  function isBridge(map, col, row) { return has(map.bridge, col, row); }
+  function isVolcano(map, col, row) { return has(map.volcano, col, row); }
+  function isRiverGraphic(map, col, row) {
+    return isHopRiver(map, col, row) || isSolidRiver(map, col, row) || isCenter(map, col, row);
+  }
+
+  function onCombatLine(map, piece) {
+    return !!(map.combatRow && piece && piece.row === map.combatRow && piece.location === 'board');
+  }
+
+  function territoryOf(stateOrRow, col, row) {
+    // Back-compat: territoryOf(row) on the classic board.
+    if (typeof stateOrRow === 'number') {
+      const r = stateOrRow;
+      if (r <= 5) return SOUTH;
+      if (r >= 7) return NORTH;
+      return null;
+    }
+    const map = mapOf(stateOrRow);
+    if (typeof col === 'number' && row === undefined) {
+      // territoryOf(state, row) — classic-style, column unused
+      row = col;
+      col = 1;
+    }
+    if (map.id === 'four') return fourTerritory(map, col, row);
+    if (row <= 5) return SOUTH;
+    if (row >= 7) return NORTH;
+    return null;
+  }
+
+  function fourTerritory(map, col, row) {
+    if (!inBoard(map, col, row)) return null;
+    if (isRiverGraphic(map, col, row)) return null;
+    if (row <= 4 && col >= 5 && col <= 12) return NORTH;
+    if (row >= 13 && col >= 5 && col <= 12) return SOUTH;
+    if (col <= 4 && row >= 5 && row <= 12) return WEST;
+    if (col >= 13 && row >= 5 && row <= 12) return EAST;
+    const dr = row - 8.5;
+    const dc = col - 8.5;
+    if (Math.abs(dr) >= Math.abs(dc)) return dr < 0 ? NORTH : SOUTH;
+    return dc < 0 ? WEST : EAST;
+  }
+
+  function jailAt(state, col, row, level) {
+    const map = mapOf(state);
+    const lv = level || 'over';
+    for (const j of map.jails) {
+      if ((j.level || 'over') !== lv) continue;
       if (j.squares.some(sq => sq[0] === col && sq[1] === row)) return j;
     }
     return null;
   }
 
-  function jailFor(capturedTeam) {
-    for (const k in JAILS) if (JAILS[k].holds === capturedTeam) return JAILS[k];
+  function jailOwnedBy(state, team) {
+    return mapOf(state).jails.find(j => j.owner === team) || null;
+  }
+
+  function jailFor(capturedTeam, state) {
+    // Classic helper: the jail that holds `capturedTeam` is the opponent's jail.
+    if (state) {
+      const map = mapOf(state);
+      if (map.teams.length === 2) return jailOwnedBy(state, otherTeam(capturedTeam));
+    }
+    if (capturedTeam === NORTH) return CLASSIC.jails[0];
+    if (capturedTeam === SOUTH) return CLASSIC.jails[1];
     return null;
   }
 
-  function sneakerAreaAt(col, row) {
-    for (const a of SNEAKER_AREAS) {
+  function sneakerAreaAt(state, col, row, level) {
+    const map = mapOf(state);
+    const lv = level || 'over';
+    for (const a of map.sneakerAreas) {
+      if ((a.level || 'over') !== lv) continue;
       if (a.squares.some(sq => sq[0] === col && sq[1] === row)) return a;
     }
     return null;
   }
 
-  function movementModifier(type) {
+  function sneakerAllowed(area, team, pieceType) {
+    if (!area || pieceType !== 'sneaker') return false;
+    if (area.public || area.eligible === 'any') return true;
+    if (area.eligible === 'enemies') return team !== area.owner;
+    return team === area.eligible;
+  }
+
+  function vipAreaAt(map, col, row) {
+    for (const a of map.vipAreas || []) {
+      if (a.squares.some(sq => sq[0] === col && sq[1] === row)) return a;
+    }
+    return null;
+  }
+
+  function isOwnFlag(map, col, row, team) {
+    if (!map.flags || !map.flags[team]) return false;
+    const [fc, fr] = map.flags[team];
+    return fc === col && fr === row;
+  }
+
+  function isVipBanned(map, col, row, team) {
+    if (!map.flagBan || !map.flagBan[team]) return false;
+    return map.flagBan[team].some(sq => sq[0] === col && sq[1] === row);
+  }
+
+  function sameSquare(a, b) {
+    return a && b && a[0] === b[0] && a[1] === b[1];
+  }
+
+  function linkAt(map, col, row, level) {
+    const lv = level || 'over';
+    if (map.portals) {
+      const [a, b] = map.portals;
+      if (a[0] === col && a[1] === row) return { kind: 'portal', dest: { col: b[0], row: b[1], level: lv } };
+      if (b[0] === col && b[1] === row) return { kind: 'portal', dest: { col: a[0], row: a[1], level: lv } };
+    }
+    if (map.ladders) {
+      for (const sq of map.ladders) {
+        if (sq[0] === col && sq[1] === row) {
+          const other = lv === 'under' ? 'over' : 'under';
+          return { kind: 'ladder', dest: { col, row, level: other } };
+        }
+      }
+    }
+    return null;
+  }
+
+  function canUseLink(piece, link) {
+    if (!link) return false;
+    if (link.kind === 'ladder') return true;
+    if (link.kind === 'portal') return piece.type === 'vip' || piece.type === 'doctor';
+    return false;
+  }
+
+  function wallBetween(map, c1, r1, c2, r2) {
+    if (!map.walls || map.walls.size === 0) return false;
+    return map.walls.has(wk(c1, r1, c2, r2));
+  }
+
+  function wallsAround(map, col, row) {
+    return {
+      plus: wallBetween(map, col, row, col, row + 1),
+      minus: wallBetween(map, col, row, col, row - 1),
+      east: wallBetween(map, col, row, col + 1, row),
+      west: wallBetween(map, col, row, col - 1, row),
+    };
+  }
+
+  function movementModifier(type, piece) {
+    if (type === 'sneaker' && piece && piece.level === 'under') return 0;
     switch (type) {
       case 'doctor': return 1;
       case 'vip': return -1;
@@ -64,30 +220,54 @@
     }
   }
 
-  function attackModifier(piece) {
-    switch (piece.type) {
-      case 'doctor': return -1;
-      case 'vip': return territoryOf(piece.row) === piece.team ? 1 : 2;
-      default: return 0;
-    }
+  function attackModifier(piece, state) {
+    const map = state ? mapOf(state) : CLASSIC;
+    if (piece.type === 'doctor') return -1;
+    if (piece.type !== 'vip') return 0;
+    if (onCombatLine(map, piece)) return 1;
+    const home = state ? territoryOf(state, piece.col, piece.row) : territoryOf(piece.row);
+    return home === piece.team ? 1 : 2;
   }
 
-  function computeAllowance(type, dieRoll) {
-    return Math.max(0, dieRoll + movementModifier(type));
+  function computeAllowance(type, dieRoll, piece) {
+    return Math.max(0, dieRoll + movementModifier(type, piece));
   }
 
-  // ---- game state ----
-
-  function createInitialState() {
+  function createInitialState(mapId) {
+    const map = mapById(mapId || 'classic');
+    const reserve = {};
+    map.teams.forEach(t => { reserve[t] = []; });
     return {
-      phase: 'setup-south', // setup-south -> setup-north -> roll-first -> playing -> gameover
+      phase: 'setup-' + map.teams[0],
       turn: null,
+      mapId: map.id,
       pieces: [],
-      reserve: { south: [], north: [] },
+      reserve,
       pendingForcedFight: null,
       winner: null,
+      winReason: null,
+      eliminated: [],
+      cpuTeams: [],
+      mode: 'human',
       log: [],
     };
+  }
+
+  function cpuTeamsFor(mapOrId, mode) {
+    const map = typeof mapOrId === 'string' ? mapById(mapOrId) : mapOrId;
+    if (map.teams.length === 4) {
+      return mode === 'bot' ? ['north', 'west', 'east'] : ['west', 'east'];
+    }
+    return mode === 'bot' ? ['north'] : [];
+  }
+
+  function createMatch(mapId, mode) {
+    const state = createInitialState(mapId);
+    const map = mapOf(state);
+    state.mode = mode || 'human';
+    state.cpuTeams = cpuTeamsFor(map, state.mode);
+    state.pieces = map.teams.flatMap(t => makeSquad(t));
+    return state;
   }
 
   function makeSquad(team) {
@@ -99,7 +279,9 @@
           id: team + '-' + type + '-' + (n++),
           type, team,
           col: null, row: null,
-          location: 'unplaced', // unplaced -> board -> jail -> reserve -> dead
+          level: 'over',
+          location: 'unplaced',
+          captorTeam: null,
         });
       }
     };
@@ -110,207 +292,445 @@
     return pieces;
   }
 
-  function getPieceAt(state, col, row) {
-    return state.pieces.find(p => p.location === 'board' && p.col === col && p.row === row) || null;
+  function getPieceAt(state, col, row, level) {
+    const lv = level || 'over';
+    return state.pieces.find(p =>
+      p.location === 'board' && p.col === col && p.row === row && (p.level || 'over') === lv
+    ) || null;
   }
 
-  function isProtectedSneaker(piece) {
-    if (piece.type !== 'sneaker') return false;
-    const area = sneakerAreaAt(piece.col, piece.row);
-    return !!(area && area.eligible === piece.team);
+  function isProtectedSneaker(state, piece) {
+    if (!piece || piece.type !== 'sneaker' || piece.location !== 'board') return false;
+    const area = sneakerAreaAt(state, piece.col, piece.row, piece.level);
+    if (!area || area.public) return false;
+    return sneakerAllowed(area, piece.team, 'sneaker');
   }
 
-  const NEIGHBOR_ORDER = [[0, 1], [1, 0], [0, -1], [-1, 0]]; // N, E, S, W
+  function fightBlocked(state, viewer, target) {
+    if (!viewer || !target) return false;
+    if (isProtectedSneaker(state, target)) return true;
+    const tArea = target.type === 'sneaker'
+      ? sneakerAreaAt(state, target.col, target.row, target.level) : null;
+    const vArea = viewer.type === 'sneaker'
+      ? sneakerAreaAt(state, viewer.col, viewer.row, viewer.level) : null;
+    const tIn = tArea && tArea.public && sneakerAllowed(tArea, target.team, 'sneaker');
+    const vIn = vArea && vArea.public && sneakerAllowed(vArea, viewer.team, 'sneaker');
+    if (tIn && vIn && tArea.id === vArea.id) return false;
+    if (tIn && !(vIn && vArea.id === tArea.id)) return true;
+    if (vIn && !(tIn && tArea.id === vArea.id)) return true;
+    return false;
+  }
 
-  function adjacentEnemies(state, col, row, team) {
+  function adjacentEnemies(state, col, row, team, level, viewer) {
+    const map = mapOf(state);
+    const lv = level || (viewer && viewer.level) || 'over';
+    // Never mutate `viewer` — callers pass live pieces.
+    const look = {
+      type: (viewer && viewer.type) || 'normal',
+      team: team,
+      col: col,
+      row: row,
+      level: lv,
+      location: 'board',
+    };
     const out = [];
     for (const [dc, dr] of NEIGHBOR_ORDER) {
-      const p = getPieceAt(state, col + dc, row + dr);
-      if (p && p.team !== team && !isProtectedSneaker(p)) out.push(p);
+      const nc = col + dc, nr = row + dr;
+      if (!inBoard(map, nc, nr)) continue;
+      if (wallBetween(map, col, row, nc, nr)) continue;
+      const p = getPieceAt(state, nc, nr, lv);
+      if (!p || p.team === team) continue;
+      if (fightBlocked(state, look, p)) continue;
+      out.push(p);
     }
     return out;
   }
 
-  function isLegalTransitSquare(state, team, pieceType, col, row) {
-    if (!inBounds(col, row)) return false;
-    if (row === RIVER_ROW) return false; // never a landing/stopping square (handled separately for pathing)
-    if (jailAt(col, row)) return false; // always impassable
-    const area = sneakerAreaAt(col, row);
-    if (area && !(pieceType === 'sneaker' && team === area.eligible)) return false;
-    if (getPieceAt(state, col, row)) return false;
-    return true;
+  function terrainBlocks(state, piece, col, row, level) {
+    const map = mapOf(state);
+    const lv = level || 'over';
+    if (!inBoard(map, col, row)) return true;
+    if (jailAt(state, col, row, lv)) return true;
+    if (isSolidRiver(map, col, row) || isHopRiver(map, col, row) || isCenter(map, col, row)) return true;
+    if (isOwnFlag(map, col, row, piece.team)) return true;
+    if (piece.type === 'vip' && isVipBanned(map, col, row, piece.team)) return true;
+    const vip = vipAreaAt(map, col, row);
+    if (vip && !(piece.type === 'vip' && piece.team === vip.owner)) return true;
+    const area = sneakerAreaAt(state, col, row, lv);
+    if (area && !sneakerAllowed(area, piece.team, piece.type)) return true;
+    return false;
   }
 
-  // Returns array of {col,row} squares reachable within `allowance` movement
-  // points, respecting: blocked terrain, the free-but-uncrossable river hop,
-  // and the rule that movement stops the instant it becomes adjacent to an
-  // enemy (such squares are reachable but not further explorable).
+  // One orthogonal step, including free river hops and portal/ladder redirects.
+  // Returns null when the step is illegal. Assault steps land on the entrance
+  // and carry an `assault` payload (the far square is occupied by an enemy).
+  function stepFrom(state, piece, from, dc, dr) {
+    const map = mapOf(state);
+    const level = from.level || 'over';
+    let nc = from.col + dc;
+    let nr = from.row + dr;
+    if (wallBetween(map, from.col, from.row, nc, nr)) return null;
+    if (!inBoard(map, nc, nr) && !isCenter(map, nc, nr) && !isHopRiver(map, nc, nr)) return null;
+
+    if (isCenter(map, nc, nr) || isHopRiver(map, nc, nr)) {
+      let guard = 0;
+      while ((isCenter(map, nc, nr) || isHopRiver(map, nc, nr)) && guard++ < 8) {
+        nc += dc;
+        nr += dr;
+      }
+    }
+
+    if (!inBoard(map, nc, nr)) return null;
+    if (isSolidRiver(map, nc, nr) || isHopRiver(map, nc, nr) || isCenter(map, nc, nr)) return null;
+
+    const link = linkAt(map, nc, nr, level);
+    if (link && canUseLink(piece, link)) {
+      const dest = link.dest;
+      const occ = getPieceAt(state, dest.col, dest.row, dest.level);
+      if (occ && occ.team === piece.team) return null;
+      if (occ && occ.team !== piece.team) {
+        if (terrainBlocks(state, piece, nc, nr, level)) return null;
+        return {
+          col: nc, row: nr, level,
+          assault: { enemyId: occ.id, destCol: dest.col, destRow: dest.row, destLevel: dest.level },
+        };
+      }
+      if (terrainBlocks(state, piece, dest.col, dest.row, dest.level)) return null;
+      if (getPieceAt(state, dest.col, dest.row, dest.level)) return null;
+      return {
+        col: dest.col, row: dest.row, level: dest.level, teleported: true,
+        via: { col: nc, row: nr, level, transit: true },
+      };
+    }
+
+    if (terrainBlocks(state, piece, nc, nr, level)) return null;
+    if (getPieceAt(state, nc, nr, level)) return null;
+    return { col: nc, row: nr, level };
+  }
+
+  function nodeKey(n) { return (n.level || 'over') + ':' + n.col + ',' + n.row; }
+
   function computeReachableSquares(state, piece, allowance) {
-    const start = { col: piece.col, row: piece.row };
-    const visited = new Set([key(start.col, start.row)]);
-    const queue = [{ col: start.col, row: start.row, cost: 0 }];
+    const start = { col: piece.col, row: piece.row, level: piece.level || 'over' };
+    const visited = new Set([nodeKey(start)]);
+    const queue = [{ col: start.col, row: start.row, level: start.level, cost: 0, hazard: 0 }];
     const reachable = [];
 
     while (queue.length) {
       const node = queue.shift();
-      const isStart = node.col === start.col && node.row === start.row;
+      const isStart = node.col === start.col && node.row === start.row && node.level === start.level && node.cost === 0;
 
       if (!isStart) {
-        reachable.push({ col: node.col, row: node.row, cost: node.cost });
-        const blocked = adjacentEnemies(state, node.col, node.row, piece.team).length > 0;
-        if (blocked) continue; // terminal: forced stop, cannot explore further
+        const viewer = { type: piece.type, team: piece.team, col: node.col, row: node.row, level: node.level, location: 'board' };
+        const enemies = node.assault ? [true] : adjacentEnemies(state, node.col, node.row, piece.team, node.level, viewer);
+        const entry = {
+          col: node.col, row: node.row, level: node.level, cost: node.cost,
+          hazard: node.hazard, lava: node.lava || false, volcano: node.volcano || false,
+          assault: node.assault || null,
+        };
+        reachable.push(entry);
+        if (node.lava || node.assault || enemies.length > 0) continue;
       }
 
-      // Enumerate the up-to-4 next squares, folding the river crossing into
-      // a single discounted step (row 5 <-> row 7 directly).
-      const steps = [];
       for (const [dc, dr] of NEIGHBOR_ORDER) {
-        let nc = node.col + dc, nr = node.row + dr;
-        if (dr !== 0 && nr === RIVER_ROW) {
-          nr = node.row + dr * 2; // hop straight over the river
-        }
-        steps.push([nc, nr]);
-      }
-
-      for (const [nc, nr] of steps) {
-        const k = key(nc, nr);
-        if (visited.has(k)) continue;
-        if (!isLegalTransitSquare(state, piece.team, piece.type, nc, nr)) continue;
+        const landed = stepFrom(state, piece, node, dc, dr);
+        if (!landed) continue;
+        const key = nodeKey(landed);
+        if (visited.has(key)) continue;
         const cost = node.cost + 1;
         if (cost > allowance) continue;
-        visited.add(k);
-        queue.push({ col: nc, row: nr, cost });
+        visited.add(key);
+        const map = mapOf(state);
+        const lava = isLava(map, landed.col, landed.row);
+        const volcano = isVolcano(map, landed.col, landed.row);
+        queue.push({
+          col: landed.col, row: landed.row, level: landed.level,
+          cost, hazard: node.hazard + (volcano ? 1 : 0),
+          lava, volcano, assault: landed.assault || null,
+          parent: node,
+        });
       }
     }
+    // Attach parent chains via a second structure for findPath — parents live
+    // only inside this closure, so findPath repeats the BFS. That's fine.
     return reachable;
   }
 
-  // Builds the actual square-by-square path (for animation) from start to a
-  // chosen destination that was produced by computeReachableSquares. Since
-  // that function guarantees a shortest path exists, plain BFS parent-chase
-  // reconstructs one valid path (river hop shown as a single jump).
-  function findPath(state, piece, destCol, destRow) {
-    const start = { col: piece.col, row: piece.row };
-    if (start.col === destCol && start.row === destRow) return [];
+  function findPath(state, piece, destCol, destRow, destLevel) {
+    const start = { col: piece.col, row: piece.row, level: piece.level || 'over' };
+    const destLv = destLevel || start.level;
+    if (start.col === destCol && start.row === destRow && start.level === destLv) return [];
     const visited = new Map();
-    visited.set(key(start.col, start.row), null);
-    const queue = [{ col: start.col, row: start.row }];
+    visited.set(nodeKey(start), null);
+    const queue = [{ col: start.col, row: start.row, level: start.level, cost: 0 }];
+    let found = null;
     while (queue.length) {
       const node = queue.shift();
-      if (node.col === destCol && node.row === destRow) break;
-      const isStart = node.col === start.col && node.row === start.row;
-      if (!isStart && adjacentEnemies(state, node.col, node.row, piece.team).length > 0) continue;
+      if (node.col === destCol && node.row === destRow && node.level === destLv) { found = node; break; }
+      const isStart = node.cost === 0;
+      if (!isStart) {
+        const viewer = { type: piece.type, team: piece.team, col: node.col, row: node.row, level: node.level, location: 'board' };
+        if (adjacentEnemies(state, node.col, node.row, piece.team, node.level, viewer).length > 0) continue;
+        if (isLava(mapOf(state), node.col, node.row)) continue;
+      }
       for (const [dc, dr] of NEIGHBOR_ORDER) {
-        let nc = node.col + dc, nr = node.row + dr;
-        if (dr !== 0 && nr === RIVER_ROW) nr = node.row + dr * 2;
-        const k = key(nc, nr);
-        if (visited.has(k)) continue;
-        if (!isLegalTransitSquare(state, piece.team, piece.type, nc, nr)) continue;
-        visited.set(k, { col: node.col, row: node.row });
-        queue.push({ col: nc, row: nr });
+        const landed = stepFrom(state, piece, node, dc, dr);
+        if (!landed || landed.assault) {
+          // Assault destinations are the entrance square itself, so a normal
+          // step onto that square is the path. stepFrom already returns the
+          // entrance coordinates for an assault — accept it as a landing but
+          // do not walk past it.
+          if (!(landed && landed.assault && landed.col === destCol && landed.row === destRow && landed.level === destLv)) {
+            if (!landed || landed.assault) continue;
+          }
+        }
+        const key = nodeKey(landed);
+        if (visited.has(key)) continue;
+        visited.set(key, node);
+        const map = mapOf(state);
+        queue.push({
+          col: landed.col, row: landed.row, level: landed.level,
+          cost: node.cost + 1,
+          lava: isLava(map, landed.col, landed.row),
+          volcano: isVolcano(map, landed.col, landed.row),
+          assault: landed.assault || null,
+          via: landed.via || null,
+        });
       }
     }
-    const destKey = key(destCol, destRow);
-    if (!visited.has(destKey)) return null; // unreachable, shouldn't happen if pre-validated
-    const path = [];
-    let cur = { col: destCol, row: destRow };
+    if (!found) return null;
+    const seq = [];
+    let cur = found;
     while (cur) {
-      path.unshift(cur);
-      const k = key(cur.col, cur.row);
-      cur = visited.get(k);
+      seq.push(cur);
+      cur = visited.get(nodeKey(cur));
     }
-    path.shift(); // drop the start square itself
+    seq.reverse();
+    seq.shift(); // drop the start square
+    const path = [];
+    seq.forEach(n => {
+      if (n.via) path.push({ col: n.via.col, row: n.via.row, level: n.via.level, transit: true });
+      path.push({
+        col: n.col, row: n.row, level: n.level,
+        lava: !!n.lava, volcano: !!n.volcano, assault: n.assault || null,
+      });
+    });
     return path;
   }
 
-  function selectFightTarget(state, attackerCol, attackerRow, attackerTeam, die) {
-    const enemies = adjacentEnemies(state, attackerCol, attackerRow, attackerTeam);
+  function isLegalTransitSquare(state, team, pieceType, col, row, level) {
+    const piece = { team, type: pieceType, level: level || 'over' };
+    if (terrainBlocks(state, piece, col, row, level || 'over')) return false;
+    // Lava and volcano are not terrain-blocked; callers that only want
+    // "could stand here" still get true for hazards.
+    if (getPieceAt(state, col, row, level || 'over')) return false;
+    return true;
+  }
+
+  function selectFightTarget(state, attackerCol, attackerRow, attackerTeam, die, level, viewer) {
+    const enemies = adjacentEnemies(state, attackerCol, attackerRow, attackerTeam, level, viewer);
     if (enemies.length === 0) return null;
     if (enemies.length === 1) return enemies[0];
     const idx = Math.floor((die - 1) * enemies.length / 6);
     return enemies[idx];
   }
 
-  function sendToJailOrReserve(state, piece) {
-    const jail = jailFor(piece.team);
-    const occupied = state.pieces.filter(p => p.location === 'jail' && p.jailId === jail.id);
+  function occupantsOf(state, jail) {
+    return state.pieces.filter(p => p.location === 'jail' && p.jailId === jail.id);
+  }
+
+  function sendToJailOrReserve(state, piece, captorTeam) {
+    const jail = jailOwnedBy(state, captorTeam);
+    piece.captorTeam = captorTeam;
+    if (!jail) {
+      piece.location = 'reserve';
+      piece.col = null; piece.row = null; piece.level = 'over';
+      piece.jailId = null; piece.jailSlot = null;
+      state.reserve[piece.team].push(piece.id);
+      return { where: 'reserve' };
+    }
+    const occupied = occupantsOf(state, jail);
     if (occupied.length < 2) {
-      const takenSlots = new Set(occupied.map(p => p.jailSlot));
-      const slot = takenSlots.has(0) ? 1 : 0;
+      const taken = new Set(occupied.map(p => p.jailSlot));
+      const slot = taken.has(0) ? 1 : 0;
       piece.location = 'jail';
       piece.jailId = jail.id;
       piece.jailSlot = slot;
       piece.col = jail.squares[slot][0];
       piece.row = jail.squares[slot][1];
-      return { where: 'jail' };
-    } else {
-      piece.location = 'reserve';
-      piece.col = null; piece.row = null;
-      piece.jailId = null; piece.jailSlot = null;
-      state.reserve[piece.team].push(piece.id);
-      return { where: 'reserve' };
+      piece.level = jail.level || 'over';
+      return { where: 'jail', jail };
     }
+    piece.location = 'reserve';
+    piece.col = null; piece.row = null;
+    piece.jailId = null; piece.jailSlot = null;
+    piece.level = 'over';
+    state.reserve[piece.team].push(piece.id);
+    return { where: 'reserve', jail };
   }
 
-  function promoteReserveIfWaiting(state, team) {
-    const jail = jailFor(team);
-    const occupied = state.pieces.filter(p => p.location === 'jail' && p.jailId === jail.id);
+  function promoteReserveIfWaiting(state, team, jail) {
+    if (!jail) jail = jailFor(team, state);
+    if (!jail) return null;
+    const occupied = occupantsOf(state, jail);
     if (occupied.length >= 2) return null;
-    const waitingId = state.reserve[team].shift();
-    if (!waitingId) return null;
+    const list = state.reserve[team] || [];
+    const idx = list.findIndex(id => {
+      const p = state.pieces.find(x => x.id === id);
+      return p && p.captorTeam === jail.owner;
+    });
+    if (idx < 0) return null;
+    const waitingId = list.splice(idx, 1)[0];
     const piece = state.pieces.find(p => p.id === waitingId);
-    const takenSlots = new Set(occupied.map(p => p.jailSlot));
-    const slot = takenSlots.has(0) ? 1 : 0;
+    const taken = new Set(occupied.map(p => p.jailSlot));
+    const slot = taken.has(0) ? 1 : 0;
     piece.location = 'jail';
     piece.jailId = jail.id;
     piece.jailSlot = slot;
     piece.col = jail.squares[slot][0];
     piece.row = jail.squares[slot][1];
+    piece.level = jail.level || 'over';
     return piece;
   }
 
-  // Pure: computes attack scores and the winning side. No state mutation.
-  function computeFightScores(attacker, defender, attackerDie, defenderDie) {
-    const attackerScore = attackerDie + attackModifier(attacker);
-    const defenderScore = defenderDie + attackModifier(defender);
-    let winnerSide;
-    let tieBroken = false;
-    if (attackerScore > defenderScore) winnerSide = 'attacker';
-    else if (defenderScore > attackerScore) winnerSide = 'defender';
-    else {
-      tieBroken = true;
-      const sharedTerritory = territoryOf(attacker.row);
-      winnerSide = sharedTerritory === attacker.team ? 'attacker' : 'defender';
+  function clearForcedIfStale(state) {
+    const pf = state.pendingForcedFight;
+    if (!pf) return;
+    const a = state.pieces.find(p => p.id === pf.forcedPieceId);
+    const b = state.pieces.find(p => p.id === pf.standingPieceId);
+    if (!a || !b || a.location !== 'board' || b.location !== 'board' || a.team === b.team) {
+      state.pendingForcedFight = null;
     }
-    return {
-      attackerRoll: attackerDie, attackerScore,
-      defenderRoll: defenderDie, defenderScore,
-      winnerSide, tieBroken,
-      needsDeathRoll: winnerSide === 'attacker' && defender.type !== 'vip',
-    };
   }
 
-  // Mutates state given an already-decided winnerSide (from
-  // computeFightScores). `deathDie` is required iff scores.needsDeathRoll.
+  function livingTeams(state) {
+    const gone = state.eliminated || [];
+    return mapOf(state).teams.filter(t => !gone.includes(t));
+  }
+
+  function eliminatePlayer(state, loser, conqueror, reason) {
+    if (!state.eliminated) state.eliminated = [];
+    if (!state.eliminated.includes(loser)) state.eliminated.push(loser);
+    const converted = [];
+    for (const p of state.pieces) {
+      if (p.team !== loser) continue;
+      if (p.location === 'board' && p.type !== 'vip') {
+        p.team = conqueror;
+        p.convertedFrom = loser;
+        converted.push(p.id);
+      } else {
+        p.location = 'dead';
+        p.col = null; p.row = null;
+        p.jailId = null; p.jailSlot = null;
+      }
+    }
+    state.reserve[loser] = [];
+    for (const t of Object.keys(state.reserve)) {
+      state.reserve[t] = state.reserve[t].filter(id => {
+        const p = state.pieces.find(x => x.id === id);
+        return p && p.location === 'reserve';
+      });
+    }
+    clearForcedIfStale(state);
+    const left = livingTeams(state);
+    if (left.length <= 1) {
+      state.phase = 'gameover';
+      state.winner = left[0] || conqueror;
+      state.winReason = 'last-standing';
+    }
+    return { converted, gameOver: state.phase === 'gameover', reason };
+  }
+
+  function defeatVip(state, vip, conqueror, reason) {
+    const multi = mapOf(state).teams.length > 2;
+    if (multi) {
+      const res = eliminatePlayer(state, vip.team, conqueror, reason);
+      return { multi: true, gameOver: res.gameOver, converted: res.converted };
+    }
+    vip.location = 'dead';
+    vip.col = null; vip.row = null;
+    state.phase = 'gameover';
+    state.winner = conqueror;
+    state.winReason = reason || 'vip';
+    return { multi: false, gameOver: true, converted: [] };
+  }
+
+  function computeFightScores(attacker, defender, attackerDie, defenderDie, state) {
+    const map = state ? mapOf(state) : CLASSIC;
+    const aMod = attackModifier(attacker, state);
+    const dMod = attackModifier(defender, state);
+    const attackerScore = attackerDie + aMod;
+    const defenderScore = defenderDie + dMod;
+    const result = {
+      attackerRoll: attackerDie, attackerScore,
+      defenderRoll: defenderDie, defenderScore,
+      attackerMod: aMod, defenderMod: dMod,
+      winnerSide: null, tieBroken: false, needsReroll: false,
+      needsDeathRoll: false,
+    };
+    if (attackerScore > defenderScore) {
+      result.winnerSide = 'attacker';
+    } else if (defenderScore > attackerScore) {
+      result.winnerSide = 'defender';
+    } else if (map.combatRow && onCombatLine(map, attacker) && onCombatLine(map, defender)) {
+      result.needsReroll = true;
+      return result;
+    } else {
+      result.tieBroken = true;
+      result.winnerSide = tieWinner(state, map, attacker, defender);
+    }
+    result.needsDeathRoll = result.winnerSide === 'attacker' && defender.type !== 'vip';
+    return result;
+  }
+
+  function tieWinner(state, map, attacker, defender) {
+    const aLine = onCombatLine(map, attacker);
+    const dLine = onCombatLine(map, defender);
+    let fightTerritory;
+    if (map.combatRow && aLine !== dLine) {
+      const off = aLine ? defender : attacker;
+      fightTerritory = state ? territoryOf(state, off.col, off.row) : territoryOf(off.row);
+    } else {
+      fightTerritory = state ? territoryOf(state, attacker.col, attacker.row) : territoryOf(attacker.row);
+    }
+    if (fightTerritory && fightTerritory === attacker.team && fightTerritory !== defender.team) return 'attacker';
+    if (fightTerritory && fightTerritory === defender.team && fightTerritory !== attacker.team) return 'defender';
+    // Neither (or both) is home. Defender holds the ground.
+    if (fightTerritory === attacker.team) return 'attacker';
+    return 'defender';
+  }
+
   function applyFightOutcome(state, attacker, defender, winnerSide, deathDie) {
     const result = {
       attacker: attacker.id, defender: defender.id,
       winnerSide,
-      loserOutcome: null, // 'vip-captured' | 'killed' | 'jail' | 'reserve'
+      loserOutcome: null,
       loserId: null,
       forcedFightSetup: null,
       gameOver: null,
+      converted: null,
     };
-
     const loser = winnerSide === 'attacker' ? defender : attacker;
     const winner = winnerSide === 'attacker' ? attacker : defender;
     result.loserId = loser.id;
 
     if (loser.type === 'vip') {
-      result.loserOutcome = 'vip-captured';
-      state.phase = 'gameover';
-      state.winner = winner.team;
-      result.gameOver = { winner: winner.team };
+      const defeated = defeatVip(state, loser, winner.team, 'vip');
+      result.loserOutcome = defeated.gameOver ? 'vip-captured' : 'vip-eliminated';
+      result.converted = defeated.converted;
+      if (defeated.gameOver) result.gameOver = { winner: state.winner, reason: state.winReason };
+      if (!defeated.gameOver) {
+        const still = adjacentEnemies(state, winner.col, winner.row, winner.team, winner.level, winner);
+        if (still.length > 0) {
+          const nextForced = still[0];
+          state.pendingForcedFight = {
+            forcedPieceId: nextForced.id,
+            standingPieceId: winner.id,
+            forTeam: nextForced.team,
+          };
+          result.forcedFightSetup = { forcedPieceId: nextForced.id, standingPieceId: winner.id };
+        }
+      }
       return result;
     }
 
@@ -321,17 +741,15 @@
         loser.col = null; loser.row = null;
         result.loserOutcome = 'killed';
       } else {
-        const dest = sendToJailOrReserve(state, loser);
+        const dest = sendToJailOrReserve(state, loser, winner.team);
         result.loserOutcome = dest.where;
       }
     } else {
-      const dest = sendToJailOrReserve(state, loser);
+      const dest = sendToJailOrReserve(state, loser, winner.team);
       result.loserOutcome = dest.where;
     }
 
-    // Forced counter-fight setup: winner remains adjacent to another
-    // surviving enemy piece (this generalizes to chained forced fights too).
-    const stillAdjacent = adjacentEnemies(state, winner.col, winner.row, winner.team);
+    const stillAdjacent = adjacentEnemies(state, winner.col, winner.row, winner.team, winner.level, winner);
     if (stillAdjacent.length > 0) {
       const nextForced = stillAdjacent[0];
       state.pendingForcedFight = {
@@ -341,15 +759,58 @@
       };
       result.forcedFightSetup = { forcedPieceId: nextForced.id, standingPieceId: winner.id };
     }
-
     return result;
   }
 
-  // Convenience wrapper combining both phases (used by tests / simple callers).
   function resolveFight(state, attacker, defender, attackerDie, defenderDie, deathDie) {
-    const scores = computeFightScores(attacker, defender, attackerDie, defenderDie);
+    const scores = computeFightScores(attacker, defender, attackerDie, defenderDie, state);
+    if (scores.needsReroll) return scores;
     const outcome = applyFightOutcome(state, attacker, defender, scores.winnerSide, deathDie);
     return Object.assign({}, scores, outcome);
+  }
+
+  function applyLava(state, piece) {
+    const captor = otherTeam(piece.team);
+    if (piece.type === 'vip') {
+      const defeated = defeatVip(state, piece, captor, 'lava');
+      return { outcome: 'vip-captured', gameOver: defeated.gameOver, where: null };
+    }
+    const dest = sendToJailOrReserve(state, piece, captor);
+    return { outcome: dest.where, gameOver: false, where: dest.where };
+  }
+
+  function applyVolcano(state, piece, die) {
+    const erupted = die >= 5;
+    if (!erupted) return { erupted: false, died: false, gameOver: false };
+    if (piece.type === 'vip') {
+      const captor = otherTeam(piece.team);
+      const defeated = defeatVip(state, piece, captor, 'volcano');
+      return { erupted: true, died: true, outcome: 'vip-captured', gameOver: defeated.gameOver };
+    }
+    piece.location = 'dead';
+    piece.col = null; piece.row = null;
+    return { erupted: true, died: true, outcome: 'killed', gameOver: false };
+  }
+
+  function flagVictory(state, piece) {
+    if (!piece || piece.location !== 'board') return null;
+    const map = mapOf(state);
+    if (!map.flags) return null;
+    for (const team of map.teams) {
+      if (team === piece.team) continue;
+      const flag = map.flags[team];
+      if (!flag) continue;
+      const dist = Math.max(Math.abs(flag[0] - piece.col), Math.abs(flag[1] - piece.row));
+      if (dist <= 1 && (piece.level || 'over') === 'over') return piece.team;
+    }
+    return null;
+  }
+
+  function applyFlagWin(state, team) {
+    state.phase = 'gameover';
+    state.winner = team;
+    state.winReason = 'flag';
+    return { winner: team, reason: 'flag' };
   }
 
   function rescueRollSucceeds(rescuerType, die) {
@@ -359,50 +820,158 @@
   }
 
   function jailEligibleForRescue(state, piece) {
-    // Returns the jail (holding piece.team's captured members) if `piece`
-    // (just moved) is adjacent to it and it currently holds >=1 piece.
-    const jail = jailFor(piece.team);
-    const occupants = state.pieces.filter(p => p.location === 'jail' && p.jailId === jail.id);
-    if (occupants.length === 0) return null;
-    const adjacent = jail.squares.some(([jc, jr]) =>
-      Math.abs(jc - piece.col) + Math.abs(jr - piece.row) === 1);
-    return adjacent ? { jail, occupants } : null;
+    const map = mapOf(state);
+    const lv = piece.level || 'over';
+    for (const jail of map.jails) {
+      if ((jail.level || 'over') !== lv) continue;
+      const occupants = state.pieces.filter(p =>
+        p.location === 'jail' && p.jailId === jail.id && p.team === piece.team);
+      if (occupants.length === 0) continue;
+      const adjacent = jail.squares.some(([jc, jr]) => {
+        if (wallBetween(map, piece.col, piece.row, jc, jr)) return false;
+        return Math.abs(jc - piece.col) + Math.abs(jr - piece.row) === 1;
+      });
+      if (adjacent) return { jail, occupants };
+    }
+    return null;
   }
 
-  function isLegalPlacementSquare(state, team, pieceType, col, row) {
-    if (!inBounds(col, row)) return false;
-    if (territoryOf(row) !== team) return false;
-    if (jailAt(col, row)) return false;
-    const area = sneakerAreaAt(col, row);
-    if (area && !(pieceType === 'sneaker' && team === area.eligible)) return false;
-    if (getPieceAt(state, col, row)) return false;
-    if (adjacentEnemies(state, col, row, team).length > 0) return false;
+  function isLegalPlacementSquare(state, team, pieceType, col, row, level) {
+    const lv = level || 'over';
+    const piece = { team, type: pieceType, level: lv };
+    if (terrainBlocks(state, piece, col, row, lv)) return false;
+    if (isLava(mapOf(state), col, row)) return false;
+    if (territoryOf(state, col, row) !== team) return false;
+    if (getPieceAt(state, col, row, lv)) return false;
+    const viewer = { team, type: pieceType, col, row, level: lv, location: 'board' };
+    if (adjacentEnemies(state, col, row, team, lv, viewer).length > 0) return false;
     return true;
   }
 
   function performRescue(state, freedPiece, rescuerPos, freedPos) {
+    const jail = mapOf(state).jails.find(j => j.id === freedPiece.jailId) || null;
     freedPiece.location = 'board';
     freedPiece.jailId = null; freedPiece.jailSlot = null;
+    freedPiece.captorTeam = null;
     freedPiece.col = freedPos.col; freedPiece.row = freedPos.row;
-    promoteReserveIfWaiting(state, freedPiece.team);
+    freedPiece.level = freedPos.level || 'over';
+    promoteReserveIfWaiting(state, freedPiece.team, jail);
   }
 
-  function isSetupSquareLegal(col, row, team) {
-    const homeRow = team === SOUTH ? 1 : ROWS;
-    if (row !== homeRow || col < 1 || col > COLS) return false;
-    if (jailAt(col, row)) return false; // never place your own pieces on a jail square
+  function homeSquares(map, team) {
+    const spec = map.home[team];
+    const squares = [];
+    if (!spec) return squares;
+    if (spec.row) {
+      for (let c = spec.cols[0]; c <= spec.cols[1]; c++) {
+        if (inBoard(map, c, spec.row)) squares.push({ col: c, row: spec.row });
+      }
+    } else if (spec.col) {
+      for (let r = spec.rows[0]; r <= spec.rows[1]; r++) {
+        if (inBoard(map, spec.col, r)) squares.push({ col: spec.col, row: r });
+      }
+    }
+    return squares;
+  }
+
+  function isSetupSquareLegal(col, row, team, state, pieceType) {
+    const map = state ? mapOf(state) : CLASSIC;
+    const onHome = homeSquares(map, team).some(s => s.col === col && s.row === row);
+    if (!onHome) return false;
+    if (state ? jailAt(state, col, row, 'over') : null) return false;
+    if (!state) {
+      // Classic direct call used by older callers: jail squares on the home row.
+      if (CLASSIC.jails.some(j => j.squares.some(sq => sq[0] === col && sq[1] === row))) return false;
+    }
+    if (isOwnFlag(map, col, row, team)) return false;
+    if (pieceType === 'vip' && isVipBanned(map, col, row, team)) return false;
     return true;
   }
 
+  function legalSetupSquares(state, team, pieceType) {
+    const map = mapOf(state);
+    return homeSquares(map, team).filter(s =>
+      isSetupSquareLegal(s.col, s.row, team, state, pieceType) &&
+      !getPieceAt(state, s.col, s.row, 'over')
+    );
+  }
+
+  function squareKind(map, col, row, level) {
+    const lv = level || 'over';
+    if (!inBoard(map, col, row)) return 'void';
+    const jail = map.jails.find(j => (j.level || 'over') === lv && j.squares.some(sq => sq[0] === col && sq[1] === row));
+    if (jail) return 'jail';
+    if (map.flags) {
+      for (const team of Object.keys(map.flags)) {
+        const f = map.flags[team];
+        if (f[0] === col && f[1] === row) return 'flag';
+      }
+    }
+    if (isLava(map, col, row)) return 'lava';
+    if (isBridge(map, col, row)) return 'bridge';
+    if (isVolcano(map, col, row)) return 'volcano';
+    if (map.portals && map.portals.some(p => p[0] === col && p[1] === row)) return 'portal';
+    if (map.ladders && map.ladders.some(p => p[0] === col && p[1] === row)) return 'ladder';
+    const vip = vipAreaAt(map, col, row);
+    if (vip) return 'vip-area';
+    const area = map.sneakerAreas.find(a => (a.level || 'over') === lv && a.squares.some(sq => sq[0] === col && sq[1] === row));
+    if (area) return area.public ? 'sneaker-public' : 'sneaker';
+    if (isRiverGraphic(map, col, row)) return isCenter(map, col, row) ? 'river-center' : 'river';
+    const homeTeam = Object.keys(map.home).find(t => homeSquares(map, t).some(s => s.col === col && s.row === row));
+    if (homeTeam) return 'home-' + homeTeam;
+    return 'default';
+  }
+
+  function resolveMapVote(vote1, vote2, random01) {
+    const r = typeof random01 === 'number' ? random01 : 0;
+    if (vote1 === vote2) {
+      return { mapId: vote1, decidedBy: 'agreement', votes: [vote1, vote2] };
+    }
+    const mapId = r < 0.5 ? vote1 : vote2;
+    return { mapId, decidedBy: 'random', votes: [vote1, vote2] };
+  }
+
+  function cpuMapVote(random01) {
+    const maps = Maps.ORDER;
+    const r = typeof random01 === 'number' ? random01 : 0;
+    const i = Math.min(maps.length - 1, Math.floor(r * maps.length));
+    return maps[i].id;
+  }
+
+  function enemyFlags(state, team) {
+    const map = mapOf(state);
+    if (!map.flags) return [];
+    return map.teams
+      .filter(t => t !== team && map.flags[t])
+      .map(t => ({ team: t, col: map.flags[t][0], row: map.flags[t][1] }));
+  }
+
+  // Classic exports kept for the renderer and any caller that still expects them.
+  const JAILS = {
+    southSide: { id: 'southJail', squares: [[7, 1], [8, 1]], holds: NORTH, owner: SOUTH },
+    northSide: { id: 'northJail', squares: [[1, 11], [2, 11]], holds: SOUTH, owner: NORTH },
+  };
+  const SNEAKER_AREAS = CLASSIC.sneakerAreas.map(a => ({
+    id: a.id, squares: a.squares, eligible: a.eligible,
+  }));
+
   global.VIPEngine = {
-    COLS, ROWS, RIVER_ROW, SOUTH, NORTH, TYPES, JAILS, SNEAKER_AREAS,
-    otherTeam, inBounds, territoryOf, jailAt, jailFor, sneakerAreaAt,
+    COLS, ROWS, RIVER_ROW, SOUTH, NORTH, WEST, EAST, TYPES,
+    JAILS, SNEAKER_AREAS, NEIGHBOR_ORDER,
+    mapById, mapOf, otherTeam, nextTeam, inBounds, inBoard, territoryOf,
+    jailAt, jailFor, jailOwnedBy, sneakerAreaAt, sneakerAllowed,
     movementModifier, attackModifier, computeAllowance,
-    createInitialState, makeSquad, getPieceAt, isProtectedSneaker,
-    adjacentEnemies, isLegalTransitSquare, computeReachableSquares, findPath,
+    createInitialState, createMatch, cpuTeamsFor, makeSquad,
+    getPieceAt, isProtectedSneaker, fightBlocked, adjacentEnemies,
+    isLegalTransitSquare, computeReachableSquares, findPath, stepFrom,
     selectFightTarget, resolveFight, computeFightScores, applyFightOutcome,
+    applyLava, applyVolcano, flagVictory, applyFlagWin, eliminatePlayer,
     rescueRollSucceeds, jailEligibleForRescue,
     isLegalPlacementSquare, performRescue, sendToJailOrReserve,
-    promoteReserveIfWaiting, isSetupSquareLegal,
+    promoteReserveIfWaiting, isSetupSquareLegal, legalSetupSquares, homeSquares,
+    squareKind, wallsAround, wallBetween, isLava, isVolcano, isBridge, onCombatLine,
+    resolveMapVote, cpuMapVote, enemyFlags, linkAt, canUseLink,
+    MAP_IDS: Maps.ORDER.map(m => m.id),
+    MAPS: Maps.ORDER,
   };
 })(window);
