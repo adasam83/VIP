@@ -331,6 +331,8 @@ html, body {
 }
 
 .die {
+  /* Opt out of browser auto-darkening so the cream face and dark pips stay readable. */
+  color-scheme: only light;
   width: 56px; height: 56px;
   background: #f4f2ea;
   border-radius: 10px;
