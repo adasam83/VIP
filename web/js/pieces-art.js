@@ -7,6 +7,8 @@
   const TEAM_COLORS = {
     south: { main: '#c0392b', dark: '#7b241c', light: '#e6a29a' },
     north: { main: '#2062c4', dark: '#123a75', light: '#9dbbe8' },
+    west: { main: '#1e8a45', dark: '#0f4d26', light: '#9ed4b0' },
+    east: { main: '#7a3eae', dark: '#4a2170', light: '#d2b3ea' },
   };
 
   function base(inner, team) {
