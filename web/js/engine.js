@@ -36,6 +36,13 @@
     return null;
   }
 
+  // A human still chooses when a quiet turn ends. A CPU turn passes on its
+  // own once that side's action is finished — the other player is not asked.
+  function requiresHumanTurnEnd(state) {
+    if (!state || !state.turn) return true;
+    return !(state.cpuTeams && state.cpuTeams.includes(state.turn));
+  }
+
   function nextTeam(state, team) {
     const order = mapOf(state).turnOrder;
     const eliminated = state.eliminated || [];
@@ -452,6 +459,8 @@
       if (getPieceAt(state, dest.col, dest.row, dest.level)) return null;
       return {
         col: dest.col, row: dest.row, level: dest.level, teleported: true,
+        // A ladder spends the step and ends the turn. A portal does not.
+        endsMove: link.kind === 'ladder',
         via: { col: nc, row: nr, level, transit: true },
       };
     }
@@ -463,112 +472,159 @@
 
   function nodeKey(n) { return (n.level || 'over') + ':' + n.col + ',' + n.row; }
 
-  function computeReachableSquares(state, piece, allowance) {
+  function isOrangeSquare(map, col, row) {
+    return isLava(map, col, row) || isVolcano(map, col, row);
+  }
+
+  // Lower orange count wins; equal orange count keeps the shorter path.
+  function pathBetter(hazard, cost, prev) {
+    if (hazard !== prev.hazard) return hazard < prev.hazard;
+    return cost < prev.cost;
+  }
+
+  function popBestPath(pq) {
+    let best = 0;
+    for (let i = 1; i < pq.length; i++) {
+      const a = pq[i];
+      const b = pq[best];
+      if (a.hazard < b.hazard || (a.hazard === b.hazard && a.cost < b.cost)) best = i;
+    }
+    return pq.splice(best, 1)[0];
+  }
+
+  // Squares a piece can reach in at most `allowance` steps.
+  // When several paths fit, the one that steps on the fewest orange squares
+  // (lava or volcano) is kept, and the shorter of those wins. An orange-free
+  // path is therefore chosen whenever one exists inside the allowance.
+  // Movement still stops on lava, an assault entrance, a ladder crossing,
+  // or adjacency to an enemy.
+  function exploreMoves(state, piece, allowance) {
+    const map = mapOf(state);
     const start = { col: piece.col, row: piece.row, level: piece.level || 'over' };
-    const visited = new Set([nodeKey(start)]);
-    const queue = [{ col: start.col, row: start.row, level: start.level, cost: 0, hazard: 0 }];
-    const reachable = [];
+    const startKey = nodeKey(start);
+    const best = new Map();
+    const startRec = {
+      col: start.col, row: start.row, level: start.level,
+      cost: 0, hazard: 0, lava: false, volcano: false,
+      assault: null, via: null, parentKey: null,
+    };
+    best.set(startKey, startRec);
+    const pq = [startRec];
 
-    while (queue.length) {
-      const node = queue.shift();
-      const isStart = node.col === start.col && node.row === start.row && node.level === start.level && node.cost === 0;
+    while (pq.length) {
+      const node = popBestPath(pq);
+      const key = nodeKey(node);
+      if (best.get(key) !== node) continue;
 
+      const isStart = key === startKey;
       if (!isStart) {
-        const viewer = { type: piece.type, team: piece.team, col: node.col, row: node.row, level: node.level, location: 'board' };
-        const enemies = node.assault ? [true] : adjacentEnemies(state, node.col, node.row, piece.team, node.level, viewer);
-        const entry = {
-          col: node.col, row: node.row, level: node.level, cost: node.cost,
-          hazard: node.hazard, lava: node.lava || false, volcano: node.volcano || false,
-          assault: node.assault || null,
+        const viewer = {
+          type: piece.type, team: piece.team,
+          col: node.col, row: node.row, level: node.level, location: 'board',
         };
-        reachable.push(entry);
-        if (node.lava || node.assault || enemies.length > 0) continue;
+        const enemies = node.assault ? [true] : adjacentEnemies(state, node.col, node.row, piece.team, node.level, viewer);
+        if (node.lava || node.assault || node.endsMove || enemies.length > 0) continue;
       }
 
       for (const [dc, dr] of NEIGHBOR_ORDER) {
         const landed = stepFrom(state, piece, node, dc, dr);
         if (!landed) continue;
-        const key = nodeKey(landed);
-        if (visited.has(key)) continue;
         const cost = node.cost + 1;
         if (cost > allowance) continue;
-        visited.add(key);
-        const map = mapOf(state);
+        let hazard = node.hazard;
+        if (landed.via && isOrangeSquare(map, landed.via.col, landed.via.row)) hazard += 1;
         const lava = isLava(map, landed.col, landed.row);
         const volcano = isVolcano(map, landed.col, landed.row);
-        queue.push({
+        if (lava || volcano) hazard += 1;
+        const lkey = nodeKey(landed);
+        const prev = best.get(lkey);
+        if (prev && !pathBetter(hazard, cost, prev)) continue;
+        const rec = {
           col: landed.col, row: landed.row, level: landed.level,
-          cost, hazard: node.hazard + (volcano ? 1 : 0),
-          lava, volcano, assault: landed.assault || null,
-          parent: node,
-        });
+          cost, hazard, lava, volcano,
+          assault: landed.assault || null,
+          endsMove: !!landed.endsMove,
+          via: landed.via || null,
+          parentKey: key,
+        };
+        best.set(lkey, rec);
+        pq.push(rec);
       }
     }
-    // Attach parent chains via a second structure for findPath — parents live
-    // only inside this closure, so findPath repeats the BFS. That's fine.
+    return { map, best, startKey };
+  }
+
+  function computeReachableSquares(state, piece, allowance) {
+    const { best, startKey } = exploreMoves(state, piece, allowance);
+    const reachable = [];
+    for (const [key, n] of best) {
+      if (key === startKey) continue;
+      reachable.push({
+        col: n.col, row: n.row, level: n.level, cost: n.cost,
+        hazard: n.hazard, lava: !!n.lava, volcano: !!n.volcano,
+        assault: n.assault || null,
+        endsMove: !!n.endsMove,
+      });
+    }
     return reachable;
   }
 
-  function findPath(state, piece, destCol, destRow, destLevel) {
+  // The first orange square of a move carries the single hazard roll.
+  // Later orange squares in that same path are crossed under that one roll.
+  function stampOrangeRoll(path) {
+    let marked = false;
+    for (const step of path) {
+      if (step.volcano || step.lava) {
+        step.hazardRoll = !marked;
+        marked = true;
+      }
+    }
+    return path;
+  }
+
+  function orangeHazardRolls(path) {
+    if (!path) return 0;
+    let rolls = 0;
+    for (const step of path) if (step.hazardRoll) rolls += 1;
+    return rolls;
+  }
+
+  function findPath(state, piece, destCol, destRow, destLevel, maxCost) {
     const start = { col: piece.col, row: piece.row, level: piece.level || 'over' };
     const destLv = destLevel || start.level;
     if (start.col === destCol && start.row === destRow && start.level === destLv) return [];
-    const visited = new Map();
-    visited.set(nodeKey(start), null);
-    const queue = [{ col: start.col, row: start.row, level: start.level, cost: 0 }];
-    let found = null;
-    while (queue.length) {
-      const node = queue.shift();
-      if (node.col === destCol && node.row === destRow && node.level === destLv) { found = node; break; }
-      const isStart = node.cost === 0;
-      if (!isStart) {
-        const viewer = { type: piece.type, team: piece.team, col: node.col, row: node.row, level: node.level, location: 'board' };
-        if (adjacentEnemies(state, node.col, node.row, piece.team, node.level, viewer).length > 0) continue;
-        if (isLava(mapOf(state), node.col, node.row)) continue;
-      }
-      for (const [dc, dr] of NEIGHBOR_ORDER) {
-        const landed = stepFrom(state, piece, node, dc, dr);
-        if (!landed || landed.assault) {
-          // Assault destinations are the entrance square itself, so a normal
-          // step onto that square is the path. stepFrom already returns the
-          // entrance coordinates for an assault — accept it as a landing but
-          // do not walk past it.
-          if (!(landed && landed.assault && landed.col === destCol && landed.row === destRow && landed.level === destLv)) {
-            if (!landed || landed.assault) continue;
-          }
-        }
-        const key = nodeKey(landed);
-        if (visited.has(key)) continue;
-        visited.set(key, node);
-        const map = mapOf(state);
-        queue.push({
-          col: landed.col, row: landed.row, level: landed.level,
-          cost: node.cost + 1,
-          lava: isLava(map, landed.col, landed.row),
-          volcano: isVolcano(map, landed.col, landed.row),
-          assault: landed.assault || null,
-          via: landed.via || null,
-        });
-      }
-    }
+    const map = mapOf(state);
+    const allowance = typeof maxCost === 'number' ? maxCost : map.cols * map.rows;
+    const { best, startKey } = exploreMoves(state, piece, allowance);
+    let key = nodeKey({ col: destCol, row: destRow, level: destLv });
+    const found = best.get(key);
     if (!found) return null;
     const seq = [];
-    let cur = found;
-    while (cur) {
-      seq.push(cur);
-      cur = visited.get(nodeKey(cur));
+    const guard = new Set();
+    while (key && key !== startKey) {
+      if (guard.has(key)) return null;
+      guard.add(key);
+      const n = best.get(key);
+      if (!n) return null;
+      seq.push(n);
+      key = n.parentKey;
     }
     seq.reverse();
-    seq.shift(); // drop the start square
     const path = [];
     seq.forEach(n => {
-      if (n.via) path.push({ col: n.via.col, row: n.via.row, level: n.via.level, transit: true });
+      if (n.via) {
+        path.push({
+          col: n.via.col, row: n.via.row, level: n.via.level, transit: true,
+          lava: isLava(map, n.via.col, n.via.row),
+          volcano: isVolcano(map, n.via.col, n.via.row),
+        });
+      }
       path.push({
         col: n.col, row: n.row, level: n.level,
         lava: !!n.lava, volcano: !!n.volcano, assault: n.assault || null,
       });
     });
-    return path;
+    return stampOrangeRoll(path);
   }
 
   function isLegalTransitSquare(state, team, pieceType, col, row, level) {
@@ -1221,12 +1277,12 @@
   global.VIPEngine = {
     COLS, ROWS, RIVER_ROW, SOUTH, NORTH, WEST, EAST, TYPES,
     JAILS, SNEAKER_AREAS, NEIGHBOR_ORDER,
-    mapById, mapOf, otherTeam, nextTeam, inBounds, inBoard, territoryOf,
+    mapById, mapOf, otherTeam, nextTeam, requiresHumanTurnEnd, inBounds, inBoard, territoryOf,
     jailAt, jailFor, jailOwnedBy, sneakerAreaAt, sneakerAllowed,
     movementModifier, attackModifier, computeAllowance,
     createInitialState, createMatch, cpuTeamsFor, makeSquad,
     getPieceAt, isProtectedSneaker, fightBlocked, adjacentEnemies,
-    isLegalTransitSquare, computeReachableSquares, findPath, stepFrom,
+    isLegalTransitSquare, computeReachableSquares, findPath, orangeHazardRolls, stepFrom,
     selectFightTarget, resolveFight, computeFightScores, applyFightOutcome,
     applyLava, applyVolcano, flagVictory, applyFlagWin, eliminatePlayer,
     rescueRollSucceeds, jailEligibleForRescue,

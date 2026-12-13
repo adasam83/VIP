@@ -110,6 +110,12 @@ On a player's turn:
    mover and the mover's piece remains adjacent to another surviving
    enemy piece, in which case see §4.3 (forced immediate counter-fight).
 
+**Ruling (CPU turns):** when the side to move is a CPU, the turn passes
+on its own once that side's action is finished — a move, a fight, a
+jail rescue, a ladder climb, or an extension action. The human player
+is not asked to confirm or end the CPU's turn. A human side still
+chooses when a quiet turn ends.
+
 ### 3.1 Movement modifiers
 
 | Character | Modifier |
@@ -416,12 +422,22 @@ Sneaker areas, each a horizontal 2×1 beside the crossing:
 ### 6.5 Volcano
 
 There is no Classic river. Orange squares are walkable and hazardous.
-Stepping onto one rolls a die immediately:
+Stepping onto orange during a move rolls a die. **Ruling:** that die is
+rolled **once per move**, not once per orange square. Crossing two or
+three orange squares in the same move still rolls once; the result covers
+every orange square in that move. If the piece ends the turn on orange
+and a later turn steps onto orange again, that later turn rolls once
+more (one roll per turn that newly steps on orange).
+
+**Ruling:** when more than one path reaches the chosen square within the
+movement allowance, the piece takes a path that steps on the fewest
+orange squares. If any path inside the allowance steps on none, that
+orange-free path is used and the hazard die is not rolled.
 
 - **5 or 6:** the volcano erupts. The piece is **killed** (removed
   permanently, not jailed). If it is a VIP, that player loses.
-- **1–4:** the piece survives and the move continues, including further
-  orange squares, each of which is rolled separately.
+- **1–4:** the piece survives and the rest of the move continues. Further
+  orange squares in that same move are not rolled again.
 
 Orange squares:
 
@@ -490,13 +506,16 @@ Two full 8×11 boards are in play at once: **Overground** and
 **Underground**. Each has an ordinary river on row 6. All pieces start
 Overground, and setup happens only Overground.
 
-**Ladders** sit on both levels at `(6, 9)` and `(3, 3)`. Stepping onto a
-ladder moves the piece to the same square on the other level. The crossing
-costs one movement point, like any other step, and then the move can
-continue from the arrival square. A friend on the far ladder blocks the
-step. An enemy on the far ladder is fought the same way as an occupied
-portal (§6.6): win, and you finish the crossing; lose, and you are
-captured without switching level.
+**Ladders** sit on both levels at `(3, 9)` and `(6, 3)`. `(3, 9)` is the
+left-hand ladder and `(6, 3)` is the right-hand ladder. Overground and
+Underground use those same two squares. Stepping onto a ladder moves the
+piece to the same square on the other level. The crossing costs one movement point, like any
+other step, and **ends that piece's movement for the turn immediately**.
+Leftover movement points are not used after the crossing. A friend on the
+far ladder blocks the step. An enemy on the far ladder is fought the same
+way as an occupied portal (§6.6): win, and you finish the crossing; lose,
+and you are captured without switching level. Finishing that crossing also
+ends the move.
 
 - While **Underground**, the Sneaker has no −1 movement modifier. It moves
   as a normal piece. Back Overground, the −1 returns. The modifier is the
@@ -579,6 +598,31 @@ Turns skip eliminated players. The last player with a VIP wins.
 
 Rescue, forced counter-fights, and movement otherwise follow §§3–5, with
 "your side of the river" meaning your own territory on this board.
+
+### 6.9 Extension pieces
+
+After the map is chosen, the players may add **extensions** — but only on
+a map whose back row has room for six pieces. Flag does not, so that vote
+is skipped there. Otherwise each of the two voters says Yes or No.
+Extensions are on only when both vote Yes. Each player then brings exactly
+one extra piece and sets up six.
+
+The four extension pieces are **Archer**, **Warrior**, **Item Finder**,
+and **Magic Woman**. No two players may bring the same one.
+
+**Ruling (unique extensions):** choices in a round are simultaneous.
+Each choice stays hidden until every player in that round has chosen,
+including a CPU, so a human can land on the same piece the CPU chose.
+If two or more players choose the same piece, one of them is drawn at
+random and keeps it. Everyone who lost that draw must choose again, and
+only from the pieces nobody has claimed. A claimed piece is closed.
+If a later round collides again, the same tie-break is repeated until
+every player holds a different piece. Four players sharing four pieces
+can take more than one round.
+
+A CPU that loses a tie-break immediately takes a piece at random from
+the ones still open. A human who loses is told who won that piece, and
+must pick from the pieces still open.
 
 ## 7. The Archer
 

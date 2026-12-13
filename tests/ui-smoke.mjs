@@ -27,6 +27,59 @@ async function boot(page) {
   await page.waitForFunction(() => window.__VIP_DEBUG__ && window.VIPEngine);
 }
 
+async function armCpuPromptWatch(page) {
+  await page.evaluate(() => {
+    window.__cpuPrompt = null;
+    if (window.__cpuPromptObs) window.__cpuPromptObs.disconnect();
+    const ids = ['endTurnBtn', 'fightContinueBtn', 'rescueBtn', 'handoffOverlay'];
+    const obs = new MutationObserver(() => {
+      const st = window.__VIP_DEBUG__ && window.__VIP_DEBUG__.state;
+      if (!st || !st.cpuTeams || !st.cpuTeams.includes(st.turn)) return;
+      ids.forEach(id => {
+        const el = document.getElementById(id);
+        if (el && !el.classList.contains('hidden')) window.__cpuPrompt = id + ':' + (el.textContent || '').trim();
+      });
+      const end = document.getElementById('endTurnBtn');
+      if (end && /continue/i.test(end.textContent || '')) window.__cpuPrompt = 'end-turn-label:' + end.textContent;
+      const hint = document.getElementById('turnHint');
+      if (hint && /click continue|end cpu|end the cpu/i.test(hint.textContent || '')) {
+        window.__cpuPrompt = 'hint:' + hint.textContent;
+      }
+    });
+    ids.forEach(id => {
+      const el = document.getElementById(id);
+      if (el) obs.observe(el, { attributes: true, attributeFilter: ['class'], childList: true, characterData: true, subtree: true });
+    });
+    const hint = document.getElementById('turnHint');
+    if (hint) obs.observe(hint, { childList: true, characterData: true, subtree: true });
+    window.__cpuPromptObs = obs;
+  });
+}
+
+async function assertNoCpuPrompt(page) {
+  const prompt = await page.evaluate(() => window.__cpuPrompt);
+  assert.equal(prompt, null, prompt || '');
+}
+
+async function waitForHumanTurn(page, team, timeout) {
+  await page.waitForFunction(expected => {
+    const d = window.__VIP_DEBUG__;
+    return d.state.phase === 'playing'
+      && d.state.turn === expected
+      && d.ui.mode === 'select-piece'
+      && !d.ui.busy;
+  }, { timeout: timeout || 20000 }, team);
+  await assertNoCpuPrompt(page);
+  const end = await page.$eval('#endTurnBtn', el => ({
+    hidden: el.classList.contains('hidden'),
+    text: el.textContent,
+  }));
+  assert.equal(end.hidden, true);
+  assert.equal(end.text, 'End Turn');
+  const fight = await page.$eval('#fightContinueBtn', el => el.classList.contains('hidden'));
+  assert.equal(fight, true);
+}
+
 const browser = await puppeteer.launch({
   executablePath: chrome,
   headless: 'new',
@@ -111,7 +164,9 @@ try {
   await page.click('.vote-card[data-map-id="volcano"]');
   await page.waitForSelector('#voteResultOverlay:not(.hidden)');
   const cpuText = await page.$eval('#voteResultText', el => el.textContent);
-  assert.match(cpuText, /CPU voted/);
+  const cpuVoters = await page.$$eval('.vote-pill .who', els => els.map(e => e.textContent));
+  assert.deepEqual(cpuVoters, ['Player 1', 'CPU']);
+  assert.match(cpuText, /CPU voted|Both votes are Volcano/);
   assert.equal(await page.$('#handoffOverlay:not(.hidden)'), null);
 
   const checks = {
@@ -192,6 +247,168 @@ try {
   const botCpus = await page.evaluate(() => window.__VIP_DEBUG__.state.cpuTeams.join(','));
   assert.equal(botCpus, 'north,west,east');
   assert.equal(errors.length, 0, errors.join('\n'));
+
+  page.setDefaultTimeout(25000);
+
+  // A real CPU turn in a 2-player game advances to the human with no click.
+  await armCpuPromptWatch(page);
+  await page.evaluate(() => {
+    window.__VIP_DEBUG__.setFast(true);
+    window.__VIP_DEBUG__.startPlaying('bot', 'classic', 'north');
+  });
+  await waitForHumanTurn(page, 'south');
+  const botLog = await page.$eval('#logPanel', el => el.textContent);
+  assert.match(botLog, /can move up to/);
+
+  // Four-player, two humans: the CPU (East) hands straight to the next human.
+  await armCpuPromptWatch(page);
+  await page.evaluate(() => {
+    window.__VIP_DEBUG__.setFast(true);
+    window.__VIP_DEBUG__.startPlaying('human', 'four', 'east');
+  });
+  await waitForHumanTurn(page, 'north');
+
+  // Four-player, human vs three CPUs: East, North, and West all pass themselves.
+  await armCpuPromptWatch(page);
+  await page.evaluate(() => {
+    window.__VIP_DEBUG__.setFast(true);
+    window.__VIP_DEBUG__.startPlaying('bot', 'four', 'east');
+  });
+  await waitForHumanTurn(page, 'south', 25000);
+
+  // Jail rescue on a CPU turn does not ask the human to end it.
+  await armCpuPromptWatch(page);
+  await page.evaluate(() => {
+    const debug = window.__VIP_DEBUG__;
+    debug.setFast(true);
+    debug.startPlaying('bot', 'classic', 'north', { auto: false });
+    const st = debug.state;
+    Object.keys(st.reserve).forEach(t => { st.reserve[t] = []; });
+    st.pieces.forEach(p => {
+      p.location = 'unplaced';
+      p.col = null;
+      p.row = null;
+      p.level = 'over';
+      p.jailId = null;
+      p.jailSlot = null;
+      p.captorTeam = null;
+    });
+    const prisoner = st.pieces.find(p => p.id === 'north-sneaker-2');
+    window.VIPEngine.sendToJailOrReserve(st, prisoner, 'south');
+    const doctor = st.pieces.find(p => p.id === 'north-doctor-1');
+    doctor.location = 'board';
+    doctor.col = 6;
+    doctor.row = 1;
+    doctor.level = 'over';
+  });
+  await page.evaluate(() => window.__VIP_DEBUG__.arrive('north-doctor-1'));
+  await waitForHumanTurn(page, 'south');
+
+  // A ladder climb ends the CPU turn on its own.
+  await armCpuPromptWatch(page);
+  await page.evaluate(() => {
+    const debug = window.__VIP_DEBUG__;
+    debug.setFast(true);
+    debug.startPlaying('bot', 'underground', 'north', { auto: false });
+    const st = debug.state;
+    st.pieces.forEach(p => {
+      p.location = 'unplaced';
+      p.col = null;
+      p.row = null;
+      p.level = 'over';
+    });
+    const climber = st.pieces.find(p => p.id === 'north-normal-3');
+    climber.location = 'board';
+    climber.col = 3;
+    climber.row = 10;
+    climber.level = 'over';
+  });
+  await page.evaluate(() => window.__VIP_DEBUG__.playMove('north-normal-3', 3, 9, 'under'));
+  const climbed = await page.evaluate(() => {
+    const p = window.__VIP_DEBUG__.state.pieces.find(x => x.id === 'north-normal-3');
+    return { col: p.col, row: p.row, level: p.level, location: p.location };
+  });
+  assert.deepEqual(climbed, { col: 3, row: 9, level: 'under', location: 'board' });
+  await waitForHumanTurn(page, 'south');
+
+  // An extension shot does not leave a Continue button up.
+  await armCpuPromptWatch(page);
+  await page.evaluate(() => {
+    const debug = window.__VIP_DEBUG__;
+    debug.setFast(true);
+    debug.startPlaying('bot', 'classic', 'north', { auto: false });
+    const st = debug.state;
+    st.pieces.forEach(p => {
+      p.location = 'unplaced';
+      p.col = null;
+      p.row = null;
+      p.level = 'over';
+    });
+    const archer = window.VIPExtensions.makePiece('north', 'archer');
+    archer.location = 'board';
+    archer.col = 4;
+    archer.row = 9;
+    archer.level = 'over';
+    st.pieces.push(archer);
+    const enemy = st.pieces.find(p => p.id === 'south-normal-3');
+    enemy.location = 'board';
+    enemy.col = 4;
+    enemy.row = 7;
+    enemy.level = 'over';
+  });
+  await page.evaluate(() => window.__VIP_DEBUG__.extensionShot('north-archer-ext', 'south-normal-3'));
+  await waitForHumanTurn(page, 'south');
+
+  // At normal speed a CPU fight still closes and passes the turn with no click.
+  await armCpuPromptWatch(page);
+  await page.evaluate(() => {
+    const debug = window.__VIP_DEBUG__;
+    debug.setFast(false);
+    debug.startPlaying('bot', 'classic', 'north', { auto: false });
+    const st = debug.state;
+    st.pieces.forEach(p => {
+      p.location = 'unplaced';
+      p.col = null;
+      p.row = null;
+      p.level = 'over';
+    });
+    const attacker = st.pieces.find(p => p.id === 'north-normal-3');
+    attacker.location = 'board';
+    attacker.col = 4;
+    attacker.row = 5;
+    attacker.level = 'over';
+    const defender = st.pieces.find(p => p.id === 'south-normal-3');
+    defender.location = 'board';
+    defender.col = 4;
+    defender.row = 4;
+    defender.level = 'over';
+  });
+  await page.evaluate(() => window.__VIP_DEBUG__.arrive('north-normal-3'));
+  await waitForHumanTurn(page, 'south', 25000);
+  const overlayHidden = await page.$eval('#fightOverlay', el => el.classList.contains('hidden'));
+  assert.equal(overlayHidden, true);
+
+  // A human quiet turn still waits on End Turn.
+  await page.evaluate(() => {
+    window.__VIP_DEBUG__.setFast(true);
+    window.__VIP_DEBUG__.startPlaying('human', 'classic', 'south');
+  });
+  await page.waitForFunction(() => window.__VIP_DEBUG__.ui.mode === 'select-piece');
+  await page.evaluate(() => {
+    const p = window.__VIP_DEBUG__.state.pieces.find(x => x.team === 'south' && x.location === 'board' && x.type === 'normal');
+    document.querySelector('.token[data-piece-id="' + p.id + '"]').click();
+  });
+  await page.waitForSelector('#rollMoveBtn:not(.hidden)');
+  await page.click('#rollMoveBtn');
+  await page.waitForSelector('#stayBtn:not(.hidden)');
+  await page.click('#stayBtn');
+  await page.waitForSelector('#endTurnBtn:not(.hidden)');
+  const humanEnd = await page.$eval('#endTurnBtn', el => el.textContent);
+  assert.equal(humanEnd, 'End Turn');
+  await page.evaluate(() => new Promise(r => setTimeout(r, 400)));
+  assert.equal(await page.evaluate(() => window.__VIP_DEBUG__.state.turn), 'south');
+  await page.click('#endTurnBtn');
+  await page.waitForFunction(() => window.__VIP_DEBUG__.state.turn === 'north' && window.__VIP_DEBUG__.ui.mode === 'select-piece');
 
   // Archer: gray straight-line range on select, cleared on deselect or another piece.
   errors.length = 0;

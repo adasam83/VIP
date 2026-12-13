@@ -101,6 +101,8 @@
 
   // One legal planning step: walls, free river / center hops, portals, ladders.
   // Occupied squares are NOT blocking — this is a distance heuristic, not a move.
+  // A ladder ends the current turn, but later turns may walk on from the exit,
+  // so this multi-turn graph continues after the crossing.
   function planStep(state, piece, from, dc, dr) {
     const map = E.mapOf(state);
     const level = from.level || 'over';
@@ -360,6 +362,8 @@
     let score = 0;
 
     if (sq.lava || E.isLava(map, sq.col, sq.row)) score -= piece.type === 'vip' ? 900 : 450;
+    // hazard is the fewest orange squares on any path that fits the roll.
+    // A destination with a clean route scores as hazard 0.
     if (piece.type === 'vip' && (sq.volcano || sq.hazard)) score -= 80 * Math.max(1, sq.hazard || (sq.volcano ? 1 : 0));
     else if (sq.hazard) score -= 8 * sq.hazard;
 
@@ -452,8 +456,19 @@
     return Math.max(1, 4 + E.movementModifier(piece.type, piece));
   }
 
+  // Crossing a ladder ends the turn on that ladder square. Any other square
+  // on the far level is a continuation and is not a legal destination.
+  function isLegalTurnDestination(state, piece, sq) {
+    const start = piece.level || 'over';
+    const lv = sq.level || start;
+    if (lv === start) return true;
+    const ladders = E.mapOf(state).ladders || [];
+    return ladders.some(([c, r]) => c === sq.col && r === sq.row);
+  }
+
   function bestDestinationScore(state, piece, team, fields, low) {
-    const reach = E.computeReachableSquares(state, piece, planAllowance(piece));
+    const reach = E.computeReachableSquares(state, piece, planAllowance(piece))
+      .filter(sq => isLegalTurnDestination(state, piece, sq));
     let best = -Infinity;
     for (let i = 0; i < reach.length; i++) {
       const s = scoreDestination(state, piece, reach[i], team, fields, low);
@@ -542,11 +557,13 @@
 
   function chooseDestination(state, piece, reachable, team) {
     if (!piece || !reachable || !reachable.length) return null;
+    const legal = reachable.filter(sq => isLegalTurnDestination(state, piece, sq));
+    if (!legal.length) return null;
     const low = isRunningLow(state, team);
     const fields = buildFields(state, piece);
     const scored = [];
-    for (let i = 0; i < reachable.length; i++) {
-      const sq = reachable[i];
+    for (let i = 0; i < legal.length; i++) {
+      const sq = legal[i];
       scored.push({ item: sq, score: scoreDestination(state, piece, sq, team, fields, low) });
     }
     let bestRaw = -Infinity;

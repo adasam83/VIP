@@ -12,6 +12,10 @@
   };
 
   let botDelay = 480;
+  // A finished CPU action stays on screen briefly, then that side ends
+  // its own turn. Fast mode (botDelay <= 200) skips the pause.
+  const CPU_READ_BEAT_MS = 700;
+  let flowSerial = 0;
 
   const dom = {
     boardsMount: document.getElementById('boardsMount'),
@@ -46,6 +50,7 @@
     extStage: document.getElementById('extStage'),
     extTitle: document.getElementById('extTitle'),
     extHint: document.getElementById('extHint'),
+    extBanner: document.getElementById('extBanner'),
     extChoices: document.getElementById('extChoices'),
     extBlockedOverlay: document.getElementById('extBlockedOverlay'),
     extBlockedText: document.getElementById('extBlockedText'),
@@ -240,29 +245,27 @@
     return '';
   }
 
-  // Flat cartoon centerpiece for the Volcano map. Sits on columns 4–5,
-  // rows 6–7 (the center 2×2 of volcano squares). Solid fills only.
-  const VOLCANO = '<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
-    '<g stroke="#4a2618" stroke-width="3" stroke-linejoin="round" stroke-linecap="round">' +
-      '<path fill="#fff6ea" d="M28 22 C26 12 38 6 46 12 C50 4 64 2 70 10 C78 4 90 8 90 16 C100 18 100 28 90 32 C84 36 74 32 68 28 C62 34 48 36 42 30 C34 34 24 30 28 22 Z"/>' +
-      '<path fill="#e07848" d="M8 104 C6 90 14 66 28 50 C36 40 42 36 48 34 L72 34 C78 36 84 40 92 50 C106 66 114 90 112 104 C110 116 94 118 60 118 C26 118 10 116 8 104 Z"/>' +
-      '<path fill="#ff4e1c" d="M32 46 C30 46 22 56 24 66 C25 72 34 72 36 66 C38 58 36 46 32 46 Z"/>' +
-      '<path fill="#ff4e1c" d="M88 46 C92 48 100 58 96 68 C94 74 84 72 84 64 C82 54 84 46 88 46 Z"/>' +
-      '<path fill="#ff4e1c" d="M56 42 C54 42 52 52 54 60 C55 66 65 66 66 60 C68 52 66 42 62 42 Z"/>' +
-      '<ellipse cx="60" cy="36" rx="20" ry="9" fill="#9a4030"/>' +
-      '<ellipse cx="60" cy="36" rx="13" ry="5.4" fill="#ff4e1c" stroke="none"/>' +
-      '<ellipse cx="55" cy="35.2" rx="5.5" ry="2.5" fill="#ffc83d" stroke="none"/>' +
-      '<circle cx="67" cy="34.6" r="2.2" fill="#ffe9a0" stroke="none"/>' +
-      '<ellipse cx="46" cy="76" rx="7.2" ry="8.4" fill="#fffdf8"/>' +
-      '<ellipse cx="74" cy="76" rx="7.2" ry="8.4" fill="#fffdf8"/>' +
-      '<circle cx="47.5" cy="77.6" r="3.2" fill="#3a2216" stroke="none"/>' +
-      '<circle cx="75.5" cy="77.6" r="3.2" fill="#3a2216" stroke="none"/>' +
-      '<circle cx="49" cy="76" r="1.3" fill="#fffdf8" stroke="none"/>' +
-      '<circle cx="77" cy="76" r="1.3" fill="#fffdf8" stroke="none"/>' +
-      '<path d="M48 90 Q60 100 72 90" fill="none"/>' +
-      '<ellipse cx="34" cy="84" rx="5" ry="3" fill="#ff9d88" stroke="none"/>' +
-      '<ellipse cx="86" cy="84" rx="5" ry="3" fill="#ff9d88" stroke="none"/>' +
-    '</g></svg>';
+  // Top-down volcano on columns 4–5, rows 6–7. viewBox 0 0 140 140;
+  // the 2×2 is the inner square (20,20)–(120,120). The margin is only for
+  // lava that spills onto neighboring orange squares. Flat fills, no face.
+  const VOLCANO = '<svg viewBox="0 0 140 140" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
+    '<circle cx="70" cy="70" r="49" fill="#5e534d"/>' +
+    '<circle cx="70" cy="70" r="45" fill="#4a413d"/>' +
+    '<circle cx="70" cy="70" r="29" fill="#362f2c"/>' +
+    '<circle cx="70" cy="70" r="23" fill="#f26a12"/>' +
+    '<path fill="#f26a12" d="M80 62 C98 54 118 56 132 66 C134 74 116 76 100 72 C88 68 78 66 80 62 Z"/>' +
+    '<path fill="#f26a12" d="M108 62 C120 50 132 52 136 62 C132 68 118 66 108 64 Z"/>' +
+    '<path fill="#f26a12" d="M76 82 C82 100 90 118 100 134 C112 132 104 112 92 96 C82 84 74 80 76 82 Z"/>' +
+    '<path fill="#f26a12" d="M96 110 C110 118 122 128 132 136 C134 128 118 116 102 110 Z"/>' +
+    '<path fill="#f26a12" d="M58 78 C42 88 22 98 8 108 C6 116 24 108 40 96 C50 88 58 82 58 78 Z"/>' +
+    '<path fill="#e01515" d="M78 64 C94 58 112 60 124 66 C122 72 106 72 92 70 C82 68 76 66 78 64 Z"/>' +
+    '<path fill="#e01515" d="M106 64 C116 54 126 56 130 64 C126 68 114 66 106 64 Z"/>' +
+    '<path fill="#e01515" d="M76 80 C82 96 88 112 96 126 C104 124 98 108 88 94 C80 84 74 80 76 80 Z"/>' +
+    '<path fill="#e01515" d="M94 108 C106 114 116 122 124 130 C128 124 114 112 100 108 Z"/>' +
+    '<path fill="#e01515" d="M60 76 C46 86 28 96 16 106 C14 112 30 104 44 94 C52 86 60 80 60 76 Z"/>' +
+    '<circle cx="70" cy="70" r="17" fill="#ff2418"/>' +
+    '<path fill="#ffbe3b" d="M62 66 C70 63 80 64 82 68 C80 72 70 73 62 70 Z"/>' +
+    '</svg>';
 
   // ---------------- board build ----------------
   const squareEls = new Map();
@@ -610,6 +613,58 @@
     });
   }
 
+  function cancelSlide(el) {
+    if (!el) return;
+    el._slideGen = (el._slideGen || 0) + 1;
+    if (el._onSlideEnd) {
+      el.removeEventListener('transitionend', el._onSlideEnd);
+      el._onSlideEnd = null;
+    }
+    el.classList.remove('sliding');
+    el.style.transform = '';
+  }
+
+  // Move the token to rect. left/top update immediately; the motion is a
+  // transform so the drop-shadow is not stretched into a trail.
+  function slideToken(el, rect, layer) {
+    // A level change reparents first, then slides inside the destination
+    // board. Carrying the old screen position across would fly over the gap.
+    if (layer && el.parentElement !== layer) {
+      cancelSlide(el);
+      el.style.transform = 'none';
+      layer.appendChild(el);
+    }
+    const visual = el.getBoundingClientRect();
+    cancelSlide(el);
+    el.style.transform = 'none';
+    if (rect.width) el.style.width = rect.width;
+    if (rect.height) el.style.height = rect.height;
+    el.style.left = rect.left;
+    el.style.top = rect.top;
+    const dest = el.getBoundingClientRect();
+    const dx = visual.left - dest.left;
+    const dy = visual.top - dest.top;
+    if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) {
+      el.style.transform = '';
+      return;
+    }
+    const gen = el._slideGen;
+    el.style.transform = 'translate(' + dx.toFixed(2) + 'px, ' + dy.toFixed(2) + 'px)';
+    el.getBoundingClientRect();
+    el.classList.add('sliding');
+    el.getBoundingClientRect();
+    el.style.transform = 'translate(0px, 0px)';
+    const onEnd = (ev) => {
+      if (ev.target !== el || ev.propertyName !== 'transform' || el._slideGen !== gen) return;
+      el.removeEventListener('transitionend', onEnd);
+      el._onSlideEnd = null;
+      el.classList.remove('sliding');
+      el.style.transform = '';
+    };
+    el._onSlideEnd = onEnd;
+    el.addEventListener('transitionend', onEnd);
+  }
+
   async function animateStep(piece, step) {
     const lv = step.level || piece.level || 'over';
     let el = tokenEls.get(piece.id);
@@ -618,12 +673,16 @@
       el = getOrCreateTokenEl(piece);
     }
     const layer = tokenLayers.get(lv);
-    if (layer && el.parentElement !== layer) layer.appendChild(el);
     const rect = squareRect(step.col, step.row);
-    el.style.width = rect.width;
-    el.style.height = rect.height;
-    el.style.left = rect.left;
-    el.style.top = rect.top;
+    if (!el.style.left || !el.style.top) {
+      if (layer && el.parentElement !== layer) layer.appendChild(el);
+      el.style.width = rect.width;
+      el.style.height = rect.height;
+      el.style.left = rect.left;
+      el.style.top = rect.top;
+    } else {
+      slideToken(el, rect, layer);
+    }
     await delay(step.transit ? 160 : 280);
   }
 
@@ -779,7 +838,13 @@
   let extensionVotes = [null, null];
   let extensionStep = 0;
   let extensionPicks = {};
-  let pickTeams = [];
+  let pendingPicks = {};
+  let claimedPieces = {};
+  let humanQueue = [];
+  let lastHumanAtDevice = null;
+  let lastRound = null;
+  let extensionBanner = '';
+  let tieBreakLog = [];
 
   function seatName(team) {
     const cpus = pendingMapId ? E.cpuTeamsFor(pendingMapId, gameMode) : [];
@@ -796,6 +861,7 @@
     pendingMapId = mapId;
     extensionsOn = false;
     extensionPicks = {};
+    clearExtensionDraft();
     const info = E.extensionAvailability(mapId);
     dom.voteStage.classList.add('hidden');
     if (!info.allowed) {
@@ -829,8 +895,9 @@
     dom.extHint.textContent = extensionStep === 0
       ? 'Extensions add a sixth piece. Both players must vote Yes or they stay off. The other side votes next, in private.'
       : 'Player 2, vote Yes or No. You are not shown Player 1’s vote yet. Extensions turn on only if you both vote Yes.';
+    hideExtensionBanner();
     dom.extChoices.innerHTML = '';
-    [['yes', 'Yes', 'Each player will choose one extension piece.'], ['no', 'No', 'Standard pieces only.']].forEach(([id, label, sub]) => {
+    [['yes', 'Yes', 'Each player will choose a different extension piece.'], ['no', 'No', 'Standard pieces only.']].forEach(([id, label, sub]) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'btn btn-primary mode-choice-btn ext-vote-btn';
@@ -887,47 +954,114 @@
     };
   }
 
-  function startExtensionPicks() {
-    pickTeams = E.mapById(pendingMapId).teams.slice();
-    extensionPicks = {};
-    advanceExtensionPick();
+  function clearExtensionDraft() {
+    pendingPicks = {};
+    claimedPieces = {};
+    humanQueue = [];
+    lastHumanAtDevice = null;
+    lastRound = null;
+    extensionBanner = '';
+    tieBreakLog = [];
+    hideExtensionBanner();
   }
 
-  function advanceExtensionPick() {
-    if (!pickTeams.length) {
-      showPickSummary();
+  function hideExtensionBanner() {
+    if (!dom.extBanner) return;
+    dom.extBanner.textContent = '';
+    dom.extBanner.classList.add('hidden');
+  }
+
+  function showExtensionBanner(text) {
+    if (!dom.extBanner) return;
+    if (!text) {
+      hideExtensionBanner();
       return;
     }
-    const team = pickTeams[0];
+    dom.extBanner.textContent = text;
+    dom.extBanner.classList.remove('hidden');
+    dom.statusLine.textContent = text;
+  }
+
+  function startExtensionPicks() {
+    const map = E.mapById(pendingMapId);
+    extensionPicks = {};
+    clearExtensionDraft();
+    beginPickRound(map.teams.slice());
+  }
+
+  // Everyone in this round chooses from the same open list. CPU choices
+  // stay hidden until the round is resolved, so a human can collide with
+  // them. Claimed pieces from earlier tie-breaks are already closed.
+  function beginPickRound(teamsThisRound) {
+    pendingPicks = {};
     const cpus = E.cpuTeamsFor(pendingMapId, gameMode);
-    if (cpus.includes(team)) {
-      extensionPicks[team] = E.cpuExtensionPick(Math.random());
-      pickTeams.shift();
-      advanceExtensionPick();
+    const available = E.unclaimedExtensionIds(claimedPieces);
+    teamsThisRound.forEach(team => {
+      if (cpus.includes(team)) pendingPicks[team] = E.cpuExtensionPickFrom(available, Math.random);
+    });
+    humanQueue = teamsThisRound.filter(t => !cpus.includes(t));
+    if (!humanQueue.length) {
+      finishPickRound();
       return;
     }
-    const already = Object.keys(extensionPicks).some(t => !cpus.includes(t));
-    if (already && gameMode === 'human') {
-      showHandoff('Pass the device',
-        seatName(team) + ' will choose an extension piece in private.',
-        () => renderExtensionPick(team));
-    } else {
-      renderExtensionPick(team);
+    promptNextHuman();
+  }
+
+  function promptNextHuman() {
+    if (!humanQueue.length) {
+      finishPickRound();
+      return;
     }
+    const team = humanQueue[0];
+    if (gameMode === 'human' && lastHumanAtDevice && lastHumanAtDevice !== team) {
+      const text = extensionBanner
+        ? seatName(team) + ' must choose a different extension. ' + extensionBanner
+        : seatName(team) + ' will choose an extension piece in private.';
+      showHandoff('Pass the device', text, () => renderExtensionPick(team));
+      return;
+    }
+    renderExtensionPick(team);
+  }
+
+  function personalRepickHint(team) {
+    const collisions = (lastRound && lastRound.collisions) || [];
+    const mine = collisions.find(c => c.losers.indexOf(team) >= 0);
+    if (!mine) return 'Choose one of the pieces still open. Taken pieces are marked and cannot be selected.';
+    const piece = E.extensionById(mine.piece);
+    const label = piece ? piece.name : mine.piece;
+    return seatName(mine.winner) + ' won the tie-break for ' + label + '. Choose one of the pieces still open. Taken pieces are marked and cannot be selected.';
   }
 
   function renderExtensionPick(team) {
+    const repick = !!extensionBanner;
     dom.extStage.classList.remove('hidden');
-    dom.extTitle.textContent = seatName(team) + ' — choose one extension';
-    dom.extHint.textContent = 'This piece joins your five starters (six on the back row). Other players’ choices stay hidden until everyone has picked.';
+    dom.extResultOverlay.classList.add('hidden');
+    dom.extTitle.textContent = seatName(team) + (repick ? ' — choose a different extension' : ' — choose one extension');
+    dom.extHint.textContent = repick
+      ? personalRepickHint(team)
+      : 'This piece joins your five starters (six on the back row). Each extension goes to only one player. Choices stay hidden until everyone has picked, including a CPU. A shared choice is broken at random.';
+    showExtensionBanner(extensionBanner);
+    if (!repick) dom.statusLine.textContent = seatName(team) + ' is choosing an extension.';
     dom.extChoices.innerHTML = '';
     E.EXTENSIONS.forEach(ext => {
+      const owner = claimedPieces[ext.id];
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'ext-card';
+      btn.className = 'ext-card' + (owner ? ' taken' : '');
       btn.dataset.extId = ext.id;
+      if (owner) {
+        btn.disabled = true;
+        btn.setAttribute('aria-disabled', 'true');
+      }
       const title = document.createElement('h3');
       title.textContent = ext.name;
+      btn.appendChild(title);
+      if (owner) {
+        const tag = document.createElement('p');
+        tag.className = 'taken-tag';
+        tag.textContent = 'Taken — ' + seatName(owner);
+        btn.appendChild(tag);
+      }
       const blurb = document.createElement('p');
       blurb.className = 'blurb';
       blurb.textContent = ext.blurb;
@@ -937,20 +1071,44 @@
         li.textContent = text;
         list.appendChild(li);
       });
-      btn.appendChild(title);
       btn.appendChild(blurb);
       btn.appendChild(list);
       btn.addEventListener('click', () => {
-        extensionPicks[team] = ext.id;
-        pickTeams.shift();
-        advanceExtensionPick();
+        if (owner || claimedPieces[ext.id]) return;
+        pendingPicks[team] = ext.id;
+        lastHumanAtDevice = team;
+        humanQueue.shift();
+        promptNextHuman();
       });
       dom.extChoices.appendChild(btn);
     });
-    dom.statusLine.textContent = seatName(team) + ' is choosing an extension.';
+  }
+
+  function finishPickRound() {
+    const map = E.mapById(pendingMapId);
+    const round = E.resolveExtensionRound(pendingPicks, Math.random, {
+      teams: map.teams,
+      priorClaimed: claimedPieces,
+    });
+    lastRound = round;
+    Object.keys(round.kept).forEach(team => { extensionPicks[team] = round.kept[team]; });
+    claimedPieces = round.claimed;
+    if (round.collisions.length) {
+      extensionBanner = E.describeExtensionTieBreak(round, seatName);
+      tieBreakLog.push(extensionBanner);
+      showExtensionBanner(extensionBanner);
+    }
+    if (!round.needsRepick.length) {
+      showPickSummary();
+      return;
+    }
+    // Losers choose again. CPU losers draw immediately inside the next
+    // round; human losers see who won and which pieces are still open.
+    beginPickRound(round.needsRepick.slice());
   }
 
   function showPickSummary() {
+    hideExtensionBanner();
     const map = E.mapById(pendingMapId);
     dom.extResultCards.innerHTML = '';
     map.teams.forEach(team => {
@@ -967,8 +1125,11 @@
       pill.appendChild(what);
       dom.extResultCards.appendChild(pill);
     });
-    dom.extResultTitle.textContent = 'Pieces chosen';
-    dom.extResultText.textContent = 'Each player brings one extension. Place all six pieces on your back row.';
+    const lineup = 'Each player brings one extension. Place all six pieces on your back row.';
+    dom.extResultTitle.textContent = tieBreakLog.length ? 'Tie-break settled' : 'Pieces chosen';
+    dom.extResultText.textContent = tieBreakLog.length ? tieBreakLog.join(' ') + ' ' + lineup : lineup;
+    if (tieBreakLog.length) dom.statusLine.textContent = tieBreakLog[tieBreakLog.length - 1];
+    else dom.statusLine.textContent = 'Extension pieces chosen.';
     dom.extGoBtn.textContent = 'Set up pieces';
     dom.extGoBtn.onclick = () => {
       dom.extResultOverlay.classList.add('hidden');
@@ -1004,6 +1165,7 @@
       ? 'Extensions are ON. Each side has six pieces.'
       : 'Extensions are OFF.';
     log(extNote, true);
+    tieBreakLog.forEach(line => log(line, true));
     const note = mapId === 'four'
       ? 'Four-player match. ' + (gameMode === 'bot' ? 'You are Red (South); three CPUs join.' : 'Red and Blue are human; Green and Purple are CPUs.')
       : E.mapById(mapId).name + ' selected.';
@@ -1194,6 +1356,7 @@
     ui.selectedPieceId = null;
     ui.reachable = [];
     ui.shotInfo = null;
+    ui.moveAllowance = null;
     ui.pendingRescue = null;
     clearSquareHighlights();
     hideAllActionButtons();
@@ -1340,10 +1503,7 @@
     const shotResult = await runArcherShot(piece, ray.enemy || null);
     if (state.phase === 'gameover') { showGameOver(); return; }
     if (!shotResult || !shotResult.ok) {
-      dom.turnHint.textContent = 'That shot cannot be taken.';
-      dom.endTurnBtn.classList.remove('hidden');
-      ui.mode = 'turn-end-ready';
-      setBusy(false);
+      await offerEndTurn('That shot cannot be taken.');
       return;
     }
     if (shotResult.turnEnds || piece.location !== 'board') {
@@ -1397,8 +1557,7 @@
     syncTokens();
     refreshItemPanel();
     await delay(botDelay > 200 ? 400 : 20);
-    if (botDelay > 200) await waitForContinue(dom.fightContinueBtn);
-    dom.fightOverlay.classList.add('hidden');
+    await settleFightOverlay();
     return outcome;
   }
 
@@ -1470,12 +1629,10 @@
     const allowance = E.computeAllowance(piece.type, val, piece, state);
     log(describePiece(piece) + ' rolls ' + val + modifierNote(piece) + ' → can move up to ' + allowance + '.');
     if (allowance === 0) {
-      dom.turnHint.textContent = 'No movement possible (rolled ' + val + ').';
-      dom.endTurnBtn.classList.remove('hidden');
-      ui.mode = 'turn-end-ready';
-      setBusy(false);
+      await offerEndTurn('No movement possible (rolled ' + val + ').');
       return;
     }
+    ui.moveAllowance = allowance;
     showReachable(piece, allowance);
     const mustLeave = X && X.mustLeaveTrench(state, piece);
     if (mustLeave) {
@@ -1490,6 +1647,8 @@
   });
 
   function showReachable(piece, allowance) {
+    // Highlights are exactly the legal landings. A ladder arrival is included;
+    // squares past that crossing are not, so leftover steps are not offered.
     clearSquareHighlights();
     ui.shotInfo = null;
     const reachable = E.computeReachableSquares(state, piece, allowance);
@@ -1509,9 +1668,7 @@
   dom.stayBtn.addEventListener('click', () => {
     clearSquareHighlights();
     dom.stayBtn.classList.add('hidden');
-    dom.turnHint.textContent = 'No move made this turn.';
-    dom.endTurnBtn.classList.remove('hidden');
-    ui.mode = 'turn-end-ready';
+    offerEndTurn('No move made this turn.');
   });
 
   async function handleDestinationClick(col, row, level) {
@@ -1522,7 +1679,7 @@
     dom.stayBtn.classList.add('hidden');
     ui.mode = 'resolving';
     const piece = getPiece(ui.selectedPieceId);
-    await finishMove(piece, hit);
+    await finishMove(piece, hit, ui.moveAllowance);
   }
 
   async function walkPath(piece, path) {
@@ -1533,15 +1690,9 @@
       piece.row = step.row;
       piece.level = step.level || piece.level || 'over';
       syncTokens();
-      if (step.transit) continue;
-      if (E.isLava(map, step.col, step.row)) {
-        const res = E.applyLava(state, piece);
-        log(describePiece(piece) + ' steps into lava and is ' + (res.outcome === 'vip-captured' ? 'lost' : 'sent to ' + res.outcome) + '.', true);
-        syncTokens();
-        if (state.phase === 'gameover') { showGameOver(); return 'over'; }
-        return 'removed';
-      }
-      if (E.isVolcano(map, step.col, step.row)) {
+      // One eruption roll covers every orange square in this move.
+      // hazardRoll is set only on the first orange step of the path.
+      if (step.hazardRoll && E.isVolcano(map, step.col, step.row)) {
         dom.turnHint.textContent = 'The ground shakes under ' + describePiece(piece) + '...';
         setModBadge(dom.dieMainSlot, 0);
         const die = await rollDieAnimated(dom.dieMain, 700);
@@ -1555,6 +1706,14 @@
         }
         log(describePiece(piece) + ' survives the volcano (rolled ' + die + ').');
       }
+      if (step.transit) continue;
+      if (E.isLava(map, step.col, step.row)) {
+        const res = E.applyLava(state, piece);
+        log(describePiece(piece) + ' steps into lava and is ' + (res.outcome === 'vip-captured' ? 'lost' : 'sent to ' + res.outcome) + '.', true);
+        syncTokens();
+        if (state.phase === 'gameover') { showGameOver(); return 'over'; }
+        return 'removed';
+      }
     }
     return 'arrived';
   }
@@ -1562,6 +1721,7 @@
   function fadeToken(piece) {
     const el = tokenEls.get(piece.id);
     if (!el) return;
+    cancelSlide(el);
     animatingRemoval.add(piece.id);
     el.classList.add('dead-fade');
     setTimeout(() => {
@@ -1571,17 +1731,16 @@
     }, 550);
   }
 
-  async function finishMove(piece, hit) {
-    const path = E.findPath(state, piece, hit.col, hit.row, hit.level || piece.level || 'over');
+  async function finishMove(piece, hit, allowance) {
+    const cap = typeof allowance === 'number' ? allowance : ui.moveAllowance;
+    const path = E.findPath(state, piece, hit.col, hit.row, hit.level || piece.level || 'over', cap);
     if (!path) {
-      dom.turnHint.textContent = 'That square can no longer be reached.';
-      dom.endTurnBtn.classList.remove('hidden');
-      ui.mode = 'turn-end-ready';
-      setBusy(false);
+      await offerEndTurn('That square can no longer be reached.');
       return;
     }
     const walked = await walkPath(piece, path);
     if (walked === 'over') return;
+    if (isCpu(piece.team) && piece.location === 'board' && piece.col != null) Bot.noteVisited(piece);
     if (walked !== 'arrived') { await requestEndTurn(); return; }
     if (hit.assault) await resolveAssault(piece, hit.assault);
     else await resolveArrival(piece);
@@ -1716,8 +1875,7 @@
         dom.fightResultText.textContent = describePiece(loserPreview) + ' is saved by the shield (rolled 6).';
         log(dom.fightResultText.textContent, true);
         await delay(botDelay > 200 ? 400 : 20);
-        if (botDelay > 200) await waitForContinue(dom.fightContinueBtn);
-        dom.fightOverlay.classList.add('hidden');
+        await settleFightOverlay();
         syncTokens();
         return saved;
       }
@@ -1754,8 +1912,7 @@
     }
     applyLoserVisual(loser, outcome);
     await delay(botDelay > 200 ? 400 : 20);
-    if (botDelay > 200) await waitForContinue(dom.fightContinueBtn);
-    dom.fightOverlay.classList.add('hidden');
+    await settleFightOverlay();
     syncTokens();
     return outcome;
   }
@@ -1773,9 +1930,7 @@
     else if (outcome.loserOutcome === 'jail') {
       const rect = squareRect(loser.col, loser.row);
       const layer = tokenLayers.get(loser.level || 'over');
-      if (layer && el.parentElement !== layer) layer.appendChild(el);
-      el.style.left = rect.left;
-      el.style.top = rect.top;
+      slideToken(el, rect, layer);
     } else {
       fadeToken(loser);
       setTimeout(syncReservePanels, 550);
@@ -1786,10 +1941,7 @@
     if (piece.location !== 'board') { await requestEndTurn(); return; }
     const elig = E.jailEligibleForRescue(state, piece);
     if (!elig) {
-      dom.turnHint.textContent = 'Move complete.';
-      dom.endTurnBtn.classList.remove('hidden');
-      ui.mode = 'turn-end-ready';
-      setBusy(false);
+      await offerEndTurn('Move complete.');
       return;
     }
     if (isCpu(piece.team)) {
@@ -1967,6 +2119,7 @@
       await requestEndTurn();
       return;
     }
+    ui.moveAllowance = allowance;
     const reachable = showReachable(piece, allowance);
     Bot.noteVisited(piece);
     let dest = Bot.chooseDestination(state, piece, reachable, team);
@@ -1981,8 +2134,7 @@
     dom.turnHint.textContent = 'CPU moves ' + describePiece(piece) + '.';
     await delay(Math.min(botDelay, 300));
     clearSquareHighlights();
-    await finishMove(piece, dest);
-    if (piece.location === 'board' && piece.col != null) Bot.noteVisited(piece);
+    await finishMove(piece, dest, allowance);
   }
 
   async function startForcedFight() {
@@ -2051,13 +2203,53 @@
   });
 
   dom.endTurnBtn.addEventListener('click', () => {
+    if (!E.requiresHumanTurnEnd(state)) return;
     if (ui.mode === 'turn-end-ready' || ui.mode === 'rescue-decision') endTurn();
   });
 
+  function bumpFlow() { flowSerial += 1; }
+
+  function cpuReadBeatMs() {
+    return botDelay > 200 ? CPU_READ_BEAT_MS : 0;
+  }
+
+  async function pauseSoCpuActionCanBeSeen() {
+    const ms = cpuReadBeatMs();
+    if (ms > 0) await delay(ms);
+  }
+
+  // Humans dismiss a fight by clicking Continue. A CPU fight closes itself
+  // after the same readable beat, with no button.
+  async function settleFightOverlay() {
+    if (state && !E.requiresHumanTurnEnd(state)) {
+      dom.fightContinueBtn.classList.add('hidden');
+      await pauseSoCpuActionCanBeSeen();
+    } else if (botDelay > 200) {
+      await waitForContinue(dom.fightContinueBtn);
+    }
+    dom.fightOverlay.classList.add('hidden');
+  }
+
+  // Quiet human turns wait on End Turn. The same moment on a CPU turn
+  // passes by itself.
+  async function offerEndTurn(hint) {
+    if (hint) dom.turnHint.textContent = hint;
+    if (!E.requiresHumanTurnEnd(state)) {
+      await requestEndTurn();
+      return;
+    }
+    dom.endTurnBtn.textContent = 'End Turn';
+    dom.endTurnBtn.classList.remove('hidden');
+    ui.mode = 'turn-end-ready';
+    setBusy(false);
+  }
+
   function endTurn() {
+    bumpFlow();
     ui.selectedPieceId = null;
     ui.reachable = [];
     ui.shotInfo = null;
+    ui.moveAllowance = null;
     ui.pendingRescue = null;
     clearSquareHighlights();
     hideAllActionButtons();
@@ -2069,23 +2261,30 @@
   }
 
   async function requestEndTurn() {
-    if (isCpu(state.turn)) {
-      dom.rescueBtn.classList.add('hidden');
-      dom.turnHint.textContent = teamLabel(state.turn) + ' finished. Click Continue when you’re ready.';
-      dom.endTurnBtn.textContent = 'Continue';
-      ui.mode = 'bot-turn-end';
-      if (botDelay > 200) await waitForContinue(dom.endTurnBtn);
+    if (!E.requiresHumanTurnEnd(state)) {
+      const serial = flowSerial;
+      hideAllActionButtons();
       dom.endTurnBtn.textContent = 'End Turn';
+      ui.mode = 'bot-turn-end';
+      setBusy(true);
+      await pauseSoCpuActionCanBeSeen();
+      if (serial !== flowSerial) return;
+      if (!state || state.phase === 'gameover') return;
+      if (E.requiresHumanTurnEnd(state)) return;
+      endTurn();
+      return;
     }
     endTurn();
   }
 
   dom.undoBtn.addEventListener('click', () => {
     if (history.length === 0 || ui.busy) return;
+    bumpFlow();
     state = history.pop();
     ui.selectedPieceId = null;
     ui.reachable = [];
     ui.shotInfo = null;
+    ui.moveAllowance = null;
     ui.pendingRescue = null;
     ui.onPlacementPick = null;
     ui.onJailPick = null;
@@ -2117,6 +2316,7 @@
   });
 
   function resetGame() {
+    bumpFlow();
     history = [];
     if (Bot.resetMemory) Bot.resetMemory();
     animatingRemoval.clear();
@@ -2133,6 +2333,7 @@
     dom.extStage.classList.add('hidden');
     extensionsOn = false;
     extensionPicks = {};
+    clearExtensionDraft();
     updateUndoButton();
     buildBoard();
     syncReservePanels();
@@ -2171,6 +2372,29 @@
   }
   resetGame();
 
+  function placeSquadForPlay(team) {
+    const plan = Bot.chooseSetupPlacement(state, team);
+    const seq = [
+      ['sneaker', plan.sneaker],
+      ['doctor', plan.doctor],
+      ['vip', plan.vip],
+      ['normal', plan.normals[0]],
+      ['normal', plan.normals[1]],
+    ];
+    if (plan.extension) seq.push([plan.extensionType, plan.extension]);
+    seq.forEach(function (pair) {
+      const type = pair[0];
+      const sq = pair[1];
+      if (!sq) return;
+      const p = state.pieces.find(x => x.team === team && x.type === type && x.location === 'unplaced');
+      if (!p) return;
+      p.col = sq.col;
+      p.row = sq.row;
+      p.level = 'over';
+      p.location = 'board';
+    });
+  }
+
   window.__VIP_DEBUG__ = {
     get state() { return state; },
     get ui() { return ui; },
@@ -2180,15 +2404,92 @@
       gameMode = mode || 'human';
       extensionsOn = false;
       extensionPicks = {};
+      clearExtensionDraft();
       dom.voteResultOverlay.classList.add('hidden');
       dom.extResultOverlay.classList.add('hidden');
       dom.extBlockedOverlay.classList.add('hidden');
       dom.handoffOverlay.classList.add('hidden');
       beginMatch(mapId || 'classic');
     },
+    // Pieces are set up and `turn` is to move. auto:false leaves the turn
+    // sitting there so a test can script the action.
+    startPlaying(mode, mapId, turn, opts) {
+      const options = opts || {};
+      bumpFlow();
+      gameMode = mode || 'human';
+      extensionsOn = false;
+      extensionPicks = {};
+      clearExtensionDraft();
+      history = [];
+      animatingRemoval.clear();
+      tokenEls.forEach(el => el.remove());
+      tokenEls.clear();
+      dom.logPanel.innerHTML = '';
+      dom.fightOverlay.classList.add('hidden');
+      dom.gameOverOverlay.classList.add('hidden');
+      dom.handoffOverlay.classList.add('hidden');
+      dom.voteResultOverlay.classList.add('hidden');
+      dom.extResultOverlay.classList.add('hidden');
+      dom.extBlockedOverlay.classList.add('hidden');
+      dom.voteStage.classList.add('hidden');
+      dom.extStage.classList.add('hidden');
+      dom.modeSelectPanel.classList.add('hidden');
+      dom.setupPanel.classList.add('hidden');
+      dom.rollOffPanel.classList.add('hidden');
+      dom.sidePanel.classList.remove('hidden');
+      dom.boardWrap.classList.remove('hidden');
+      dom.playPanel.classList.remove('hidden');
+      state = E.createMatch(mapId || 'classic', gameMode);
+      state.matchLive = true;
+      if (Bot.resetMemory) Bot.resetMemory();
+      E.mapOf(state).teams.forEach(placeSquadForPlay);
+      state.phase = 'playing';
+      state.turn = turn || E.mapOf(state).turnOrder[0];
+      ui.selectedPieceId = null;
+      ui.reachable = [];
+      ui.pendingRescue = null;
+      ui.moveAllowance = null;
+      buildBoard();
+      syncTokens();
+      renderExtChip();
+      updateUndoButton();
+      hideAllActionButtons();
+      dom.endTurnBtn.textContent = 'End Turn';
+      if (options.auto !== false) beginTurn();
+      else {
+        ui.mode = 'idle';
+        setBusy(false);
+        renderTurnIndicator();
+      }
+    },
+    async arrive(pieceId) {
+      const piece = getPiece(pieceId);
+      setBusy(true);
+      ui.mode = 'resolving';
+      syncTokens();
+      await resolveArrival(piece);
+    },
+    async playMove(pieceId, col, row, level) {
+      const piece = getPiece(pieceId);
+      setBusy(true);
+      ui.mode = 'resolving';
+      syncTokens();
+      await finishMove(piece, { col: col, row: row, level: level || piece.level || 'over' }, 8);
+    },
+    async extensionShot(archerId, enemyId) {
+      const piece = getPiece(archerId);
+      const enemy = enemyId ? getPiece(enemyId) : null;
+      setBusy(true);
+      ui.mode = 'resolving';
+      const shotResult = await runArcherShot(piece, enemy);
+      if (state.phase === 'gameover') { showGameOver(); return shotResult && shotResult.result; }
+      await requestEndTurn();
+      return shotResult && shotResult.result;
+    },
     setFast(on) { botDelay = on ? 0 : 480; },
     startSkirmish(opts) {
       const options = opts || {};
+      bumpFlow();
       gameMode = 'human';
       extensionsOn = true;
       extensionPicks = options.picks || { south: 'archer', north: 'warrior' };

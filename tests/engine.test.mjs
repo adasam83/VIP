@@ -374,6 +374,110 @@ test('volcano eruption and middle-line combat', () => {
   assert.equal(mixedTie.winnerSide, 'defender');
 });
 
+function orangeSteps(path) {
+  return path.filter(s => !s.transit && (s.volcano || s.lava));
+}
+
+test('volcano 3-space move takes the orange-free route for player and CPU', () => {
+  // (4,2) → (5,4) is 3 steps. North-first search used to enter (4,3), which
+  // is orange, even though (5,2) → (5,3) → (5,4) is the same length and clean.
+  const state = E.createMatch('volcano', 'human');
+  const map = E.mapOf(state);
+  const piece = put(state, 'south-normal-3', 4, 2);
+  const allowance = 3;
+  const reach = E.computeReachableSquares(state, piece, allowance);
+  const spot = reach.find(s => s.col === 5 && s.row === 4);
+  assert.ok(spot);
+  assert.equal(spot.hazard, 0);
+  assert.equal(spot.volcano, false);
+
+  const playerPath = E.findPath(state, piece, 5, 4, 'over', allowance);
+  assert.equal(j(playerPath.map(s => [s.col, s.row])), j([[5, 2], [5, 3], [5, 4]]));
+  assert.equal(orangeSteps(playerPath).length, 0);
+  assert.equal(playerPath.some(s => s.col === 4 && s.row === 3), false);
+  assert.equal(E.orangeHazardRolls(playerPath), 0);
+  assert.equal(E.isVolcano(map, 4, 3), true);
+
+  // A longer clean route still beats a shorter orange route when both fit.
+  const detourState = E.createMatch('volcano', 'human');
+  const detour = put(detourState, 'south-normal-4', 4, 4);
+  const longClean = E.findPath(detourState, detour, 4, 2, 'over', 4);
+  assert.equal(orangeSteps(longClean).length, 0);
+  assert.equal(longClean.length, 4);
+  assert.equal(E.orangeHazardRolls(longClean), 0);
+  const mustTouch = E.findPath(detourState, detour, 4, 2, 'over', 2);
+  assert.equal(j(mustTouch.map(s => [s.col, s.row])), j([[4, 3], [4, 2]]));
+  assert.equal(mustTouch[0].volcano, true);
+  assert.equal(E.orangeHazardRolls(mustTouch), 1);
+
+  // CPU commits through the same reachability and path reconstruction.
+  const cpu = E.createMatch('volcano', 'bot');
+  assert.ok(cpu.cpuTeams.includes('north'));
+  const cpuPiece = put(cpu, 'north-normal-3', 4, 2);
+  const cpuReach = E.computeReachableSquares(cpu, cpuPiece, allowance);
+  for (const sq of cpuReach) {
+    const walked = E.findPath(cpu, cpuPiece, sq.col, sq.row, sq.level, allowance);
+    assert.ok(walked, sq.col + ',' + sq.row);
+    assert.equal(orangeSteps(walked).length, sq.hazard);
+    assert.equal(E.orangeHazardRolls(walked), sq.hazard > 0 ? 1 : 0);
+    assert.ok(walked.length <= allowance);
+  }
+  const cpuPath = E.findPath(cpu, cpuPiece, 5, 4, 'over', allowance);
+  assert.equal(orangeSteps(cpuPath).length, 0);
+  assert.equal(j(cpuPath.map(s => [s.col, s.row])), j([[5, 2], [5, 3], [5, 4]]));
+
+  const saved = Math.random;
+  Math.random = () => 0;
+  let picked;
+  try {
+    picked = Bot.chooseDestination(cpu, cpuPiece, cpuReach, 'north');
+  } finally {
+    Math.random = saved;
+  }
+  if (picked) {
+    const chosen = E.findPath(cpu, cpuPiece, picked.col, picked.row, picked.level, allowance);
+    const entry = cpuReach.find(s => s.col === picked.col && s.row === picked.row);
+    assert.equal(orangeSteps(chosen).length, entry.hazard);
+    if (entry.hazard === 0) assert.equal(E.orangeHazardRolls(chosen), 0);
+  }
+});
+
+test('volcano rolls once when one move crosses three orange squares', () => {
+  const state = E.createMatch('volcano', 'human');
+  const map = E.mapOf(state);
+  const piece = put(state, 'south-normal-3', 1, 8);
+  // Column 1: row 7, row 6, and row 5 are all orange. Row 4 is safe.
+  const path = E.findPath(state, piece, 1, 5, 'over', 3);
+  assert.equal(j(path.map(s => [s.col, s.row])), j([[1, 7], [1, 6], [1, 5]]));
+  assert.equal(path.filter(s => s.volcano).length, 3);
+  for (const step of path) assert.equal(E.isVolcano(map, step.col, step.row), true);
+  assert.equal(path.filter(s => s.hazardRoll).length, 1);
+  assert.equal(path[0].hazardRoll, true);
+  assert.equal(path[1].hazardRoll, false);
+  assert.equal(path[2].hazardRoll, false);
+  assert.equal(E.orangeHazardRolls(path), 1);
+});
+
+test('volcano rolls again on the next turn after stopping on orange', () => {
+  const state = E.createMatch('volcano', 'human');
+  const piece = put(state, 'south-normal-3', 1, 8);
+
+  const stop = E.findPath(state, piece, 1, 7, 'over', 1);
+  assert.equal(j(stop.map(s => [s.col, s.row])), j([[1, 7]]));
+  assert.equal(stop[0].volcano, true);
+  assert.equal(E.orangeHazardRolls(stop), 1);
+
+  piece.col = 1;
+  piece.row = 7;
+  // Next turn leaves that square and crosses two more orange squares.
+  const next = E.findPath(state, piece, 1, 5, 'over', 2);
+  assert.equal(j(next.map(s => [s.col, s.row])), j([[1, 6], [1, 5]]));
+  assert.equal(next.filter(s => s.volcano).length, 2);
+  assert.equal(next.filter(s => s.hazardRoll).length, 1);
+  assert.equal(E.orangeHazardRolls(next), 1);
+  assert.equal(E.orangeHazardRolls(stop) + E.orangeHazardRolls(next), 2);
+});
+
 test('portals, VIP sanctuaries, and public sneaker boxes', () => {
   const state = E.createMatch('portal', 'human');
   const map = E.mapOf(state);
@@ -440,10 +544,10 @@ test('portals, VIP sanctuaries, and public sneaker boxes', () => {
 
 test('underground ladders, sneaker movement, and overground jails', () => {
   const state = E.createMatch('underground', 'human');
-  const climber = put(state, 'south-normal-3', 6, 8, 'over');
+  const climber = put(state, 'south-normal-3', 3, 8, 'over');
   const reach = E.computeReachableSquares(state, climber, 1);
-  assert.ok(reachableHas(reach, 6, 9, 'under'));
-  const path = E.findPath(state, climber, 6, 9, 'under');
+  assert.ok(reachableHas(reach, 3, 9, 'under'));
+  const path = E.findPath(state, climber, 3, 9, 'under');
   assert.equal(path[path.length - 1].level, 'under');
   assert.ok(path.some(s => s.transit && s.level === 'over'));
 
@@ -470,6 +574,96 @@ test('underground ladders, sneaker movement, and overground jails', () => {
   // Overground still has two sneaker areas per side.
   const areas = E.mapOf(state).sneakerAreas.filter(a => a.eligible === 'south');
   assert.equal(areas.length, 2);
+});
+
+test('underground keeps two ladders per level and a climb ends the turn', () => {
+  const state = E.createMatch('underground', 'human');
+  const map = E.mapOf(state);
+  const ladders = map.ladders.map(([c, r]) => [c, r]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  assert.equal(j(ladders), j([[3, 9], [6, 3]]));
+  let ladderSquares = 0;
+  for (const level of ['over', 'under']) {
+    let onLevel = 0;
+    for (let c = 1; c <= map.cols; c++) {
+      for (let r = 1; r <= map.rows; r++) {
+        if (E.squareKind(map, c, r, level) === 'ladder') onLevel++;
+      }
+    }
+    assert.equal(onLevel, 2, level);
+    ladderSquares += onLevel;
+  }
+  assert.equal(ladderSquares, 4);
+  for (const [c, r] of [[6, 9], [3, 3]]) {
+    assert.notEqual(E.squareKind(map, c, r, 'over'), 'ladder');
+    assert.notEqual(E.squareKind(map, c, r, 'under'), 'ladder');
+    assert.equal(E.linkAt(map, c, r, 'over'), null);
+    assert.equal(E.linkAt(map, c, r, 'under'), null);
+  }
+  for (const [c, r] of ladders) {
+    for (const level of ['over', 'under']) {
+      assert.equal(E.squareKind(map, c, r, level), 'ladder', level + ' ' + c + ',' + r);
+      const link = E.linkAt(map, c, r, level);
+      assert.equal(link.kind, 'ladder');
+      assert.equal(link.dest.col, c);
+      assert.equal(link.dest.row, r);
+      assert.equal(link.dest.level, level === 'over' ? 'under' : 'over');
+    }
+  }
+
+  state.pieces.forEach(p => { p.location = 'reserve'; });
+  const climber = put(state, 'south-normal-3', 3, 8, 'over');
+  const reach = E.computeReachableSquares(state, climber, 6);
+  const landing = reach.find(s => s.col === 3 && s.row === 9 && s.level === 'under');
+  assert.ok(landing, 'left ladder is reachable');
+  assert.equal(landing.endsMove, true);
+  assert.equal(landing.cost, 1);
+  for (const sq of reach) {
+    if (sq.level === 'under') {
+      assert.ok(ladders.some(([c, r]) => c === sq.col && r === sq.row),
+        'movement continued past a ladder to ' + sq.col + ',' + sq.row);
+    }
+  }
+  assert.ok(!reachableHas(reach, 3, 10, 'under'));
+  assert.ok(!reachableHas(reach, 2, 9, 'under'));
+  assert.ok(!reachableHas(reach, 4, 9, 'under'));
+  assert.ok(!reachableHas(reach, 6, 9, 'under'));
+  assert.ok(!reachableHas(reach, 3, 3, 'under'));
+  assert.ok(reachableHas(reach, 4, 8, 'over'), 'same-level steps still use the remaining allowance');
+
+  const path = E.findPath(state, climber, 3, 9, 'under');
+  assert.ok(path);
+  const landed = path.filter(s => !s.transit);
+  assert.equal(landed.length, 1);
+  assert.equal(landed[0].col, 3);
+  assert.equal(landed[0].row, 9);
+  assert.equal(landed[0].level, 'under');
+  assert.equal(E.findPath(state, climber, 3, 10, 'under'), null);
+  assert.equal(E.findPath(state, climber, 6, 9, 'under'), null);
+
+  const right = put(state, 'south-normal-4', 6, 4, 'under');
+  const rightReach = E.computeReachableSquares(state, right, 4);
+  assert.ok(reachableHas(rightReach, 6, 3, 'over'));
+  assert.ok(!reachableHas(rightReach, 3, 3, 'over'));
+  assert.ok(!reachableHas(rightReach, 6, 9, 'over'));
+  for (const sq of rightReach) {
+    if ((sq.level || 'over') === 'over') {
+      assert.ok(ladders.some(([c, r]) => c === sq.col && r === sq.row),
+        'climb continued onto ' + sq.col + ',' + sq.row);
+      assert.equal(sq.endsMove, true);
+    }
+  }
+  assert.ok(!reachableHas(rightReach, 6, 2, 'over'));
+  assert.ok(!reachableHas(rightReach, 5, 3, 'over'));
+
+  const past = [{ col: 3, row: 10, level: 'under', cost: 2 }];
+  assert.equal(Bot.chooseDestination(state, climber, past, 'south'), null);
+  const offered = reach.concat(past);
+  const dest = Bot.chooseDestination(state, climber, offered, 'south');
+  if (dest && dest.level === 'under') {
+    assert.ok(ladders.some(([c, r]) => c === dest.col && r === dest.row));
+    const chosen = E.findPath(state, climber, dest.col, dest.row, dest.level);
+    assert.equal(chosen.filter(s => !s.transit && s.level === 'under').length, 1);
+  }
 });
 
 test('four-player rivers, voids, jails, conquest, and turn order', () => {
@@ -878,6 +1072,178 @@ test('each player adds one extension; CPU picks vary; six pieces set up', () => 
     south: 'archer', north: 'warrior', west: 'item-finder', east: 'magic-woman',
   }));
   assert.equal(j(four.cpuTeams), j(['north', 'west', 'east']));
+});
+
+function scriptedRng(values) {
+  let i = 0;
+  return () => {
+    const v = values[Math.min(i, values.length - 1)];
+    i += 1;
+    return v;
+  };
+}
+
+test('2-player extension collision awards one piece; the loser cannot take it', () => {
+  const southWins = E.resolveExtensionRound(
+    { south: 'archer', north: 'archer' },
+    () => 0,
+    { teams: ['south', 'north'] }
+  );
+  assert.equal(southWins.collisions.length, 1);
+  assert.equal(southWins.collisions[0].winner, 'south');
+  assert.equal(j(southWins.collisions[0].losers), j(['north']));
+  assert.equal(southWins.kept.south, 'archer');
+  assert.equal(southWins.kept.north, undefined);
+  assert.equal(j(southWins.needsRepick), j(['north']));
+  assert.equal(j(southWins.available), j(['warrior', 'item-finder', 'magic-woman']));
+  assert.equal(southWins.available.includes('archer'), false);
+
+  const blocked = E.resolveExtensionRound(
+    { north: 'archer' },
+    () => 0,
+    { teams: ['south', 'north'], priorClaimed: southWins.claimed }
+  );
+  assert.equal(blocked.illegal.length, 1);
+  assert.equal(blocked.illegal[0].team, 'north');
+  assert.equal(blocked.illegal[0].reason, 'claimed');
+  assert.equal(blocked.illegal[0].owner, 'south');
+  assert.equal(blocked.kept.north, undefined);
+  assert.equal(j(blocked.needsRepick), j(['north']));
+  assert.equal(blocked.available.includes('archer'), false);
+
+  const finished = E.resolveExtensionSelection({
+    teams: ['south', 'north'],
+    picks: { south: 'archer', north: 'archer' },
+    rng: scriptedRng([0]),
+    repick(team, available) {
+      assert.equal(team, 'north');
+      assert.equal(available.includes('archer'), false);
+      assert.equal(j(available), j(['warrior', 'item-finder', 'magic-woman']));
+      return 'warrior';
+    },
+  });
+  assert.equal(finished.done, true);
+  assert.equal(j(finished.assignments), j({ south: 'archer', north: 'warrior' }));
+
+  const cpuKeeps = E.resolveExtensionSelection({
+    teams: ['south', 'north'],
+    picks: { south: 'magic-woman', north: 'magic-woman' },
+    isCpu: t => t === 'north',
+    rng: scriptedRng([0.9]),
+    repick(team, available) {
+      assert.equal(team, 'south');
+      assert.equal(available.includes('magic-woman'), false);
+      return 'magic-woman';
+    },
+  });
+  assert.equal(cpuKeeps.done, false);
+  assert.equal(cpuKeeps.assignments.north, 'magic-woman');
+  assert.equal(cpuKeeps.assignments.south, undefined);
+  assert.equal(cpuKeeps.blocked.team, 'south');
+  assert.equal(cpuKeeps.blocked.reason, 'claimed-or-invalid');
+  assert.equal(cpuKeeps.blocked.available.includes('magic-woman'), false);
+
+  const humanKeeps = E.resolveExtensionSelection({
+    teams: ['south', 'north'],
+    picks: { south: 'magic-woman', north: 'magic-woman' },
+    isCpu: t => t === 'north',
+    rng: scriptedRng([0.9]),
+    repick(team, available) {
+      assert.equal(available.includes('magic-woman'), false);
+      return available[0];
+    },
+  });
+  assert.equal(humanKeeps.done, true);
+  assert.equal(humanKeeps.assignments.north, 'magic-woman');
+  assert.equal(humanKeeps.assignments.south, 'archer');
+  assert.notEqual(humanKeeps.assignments.south, humanKeeps.assignments.north);
+
+  const cpuLoses = E.resolveExtensionSelection({
+    teams: ['south', 'north'],
+    picks: { south: 'item-finder', north: 'item-finder' },
+    isCpu: t => t === 'north',
+    rng: scriptedRng([0, 0]),
+  });
+  assert.equal(cpuLoses.done, true);
+  assert.equal(cpuLoses.assignments.south, 'item-finder');
+  assert.equal(cpuLoses.assignments.north, 'archer');
+  assert.notEqual(cpuLoses.assignments.north, 'item-finder');
+
+  const banner = E.describeExtensionTieBreak(southWins, t => (t === 'south' ? 'Player 1' : 'CPU'));
+  assert.match(banner, /Tie-break: Player 1 keeps Archer\./);
+  assert.match(banner, /CPU must choose a different piece\./);
+  assert.match(banner, /Still open: Warrior, Item Finder, Magic Woman\./);
+});
+
+test('4-player extension collisions end with four distinct pieces', () => {
+  const teams = ['south', 'east', 'north', 'west'];
+  const ids = ['archer', 'warrior', 'item-finder', 'magic-woman'];
+
+  const cascade = E.resolveExtensionSelection({
+    teams,
+    picks: { south: 'archer', east: 'archer', north: 'archer', west: 'archer' },
+    rng: () => 0,
+    repick: (team, available) => available[0],
+  });
+  assert.equal(cascade.done, true);
+  assert.equal(j(cascade.assignments), j({
+    south: 'archer',
+    east: 'warrior',
+    north: 'item-finder',
+    west: 'magic-woman',
+  }));
+  assert.equal(new Set(teams.map(t => cascade.assignments[t])).size, 4);
+
+  const split = E.resolveExtensionSelection({
+    teams,
+    picks: { south: 'archer', east: 'archer', north: 'warrior', west: 'warrior' },
+    rng: () => 0.99,
+    repick: (team, available) => available[0],
+  });
+  assert.equal(split.done, true);
+  assert.equal(j(split.assignments), j({
+    east: 'archer',
+    west: 'warrior',
+    north: 'item-finder',
+    south: 'magic-woman',
+  }));
+  assert.equal(new Set(Object.values(split.assignments)).size, 4);
+  split.rounds.forEach(round => {
+    const owners = new Set(Object.values(round.claimed));
+    round.needsRepick.forEach(team => assert.equal(owners.has(team), false, team));
+    round.available.forEach(id => assert.equal(round.claimed[id], undefined, id));
+  });
+
+  const cpus = E.resolveExtensionSelection({
+    teams,
+    picks: { south: 'warrior', east: 'warrior', north: 'warrior', west: 'magic-woman' },
+    isCpu: () => true,
+    rng: () => 0,
+  });
+  assert.equal(cpus.done, true);
+  assert.equal(j(teams.map(t => cpus.assignments[t])), j([
+    'warrior', 'archer', 'item-finder', 'magic-woman',
+  ]));
+  assert.equal(new Set(teams.map(t => cpus.assignments[t])).size, 4);
+
+  for (let n = 0; n < 40; n++) {
+    const roll = E.resolveExtensionSelection({
+      teams,
+      picks: {
+        south: ids[n % 4],
+        east: ids[n % 4],
+        north: ids[(n + 1) % 4],
+        west: ids[(n + 2) % 4],
+      },
+      isCpu: t => t !== 'south',
+      rng: Math.random,
+      repick: (team, available) => available[Math.floor(Math.random() * available.length)],
+    });
+    assert.equal(roll.done, true, 'round ' + n);
+    const got = teams.map(t => roll.assignments[t]);
+    assert.equal(new Set(got).size, 4, got.join(','));
+    got.forEach(id => assert.ok(ids.includes(id), id));
+  }
 });
 
 function extMatch(picks) {
@@ -1418,4 +1784,46 @@ test('killing an item finder ends only that finder\'s horn, trench, and shield',
   const sent = E.resolveArcherShot(jailed, bow, prisoner, 5, 4);
   assert.equal(sent.result, 'jail');
   assert.equal(jailed.trenches.length, 1);
+});
+
+test('CPU turns pass to the next player without a human confirmation', () => {
+  const classicBot = E.createMatch('classic', 'bot');
+  classicBot.phase = 'playing';
+  classicBot.turn = 'north';
+  assert.equal(E.requiresHumanTurnEnd(classicBot), false);
+  classicBot.turn = E.nextTeam(classicBot, classicBot.turn);
+  assert.equal(classicBot.turn, 'south');
+  assert.equal(E.requiresHumanTurnEnd(classicBot), true);
+
+  const classicHuman = E.createMatch('classic', 'human');
+  classicHuman.phase = 'playing';
+  classicHuman.turn = 'south';
+  assert.equal(E.requiresHumanTurnEnd(classicHuman), true);
+  classicHuman.turn = 'north';
+  assert.equal(E.requiresHumanTurnEnd(classicHuman), true);
+
+  const fourHuman = E.createMatch('four', 'human');
+  fourHuman.phase = 'playing';
+  ['west', 'east'].forEach(team => {
+    fourHuman.turn = team;
+    assert.equal(E.requiresHumanTurnEnd(fourHuman), false, team);
+  });
+  ['south', 'north'].forEach(team => {
+    fourHuman.turn = team;
+    assert.equal(E.requiresHumanTurnEnd(fourHuman), true, team);
+  });
+
+  const fourBot = E.createMatch('four', 'bot');
+  fourBot.phase = 'playing';
+  const seen = [];
+  let team = 'east';
+  while (team !== 'south') {
+    fourBot.turn = team;
+    assert.equal(E.requiresHumanTurnEnd(fourBot), false, team);
+    seen.push(team);
+    team = E.nextTeam(fourBot, team);
+  }
+  fourBot.turn = team;
+  assert.equal(E.requiresHumanTurnEnd(fourBot), true);
+  assert.deepEqual(seen.concat(team), ['east', 'north', 'west', 'south']);
 });
