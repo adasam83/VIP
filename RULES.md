@@ -500,11 +500,10 @@ Two full 8×11 boards are in play at once: **Overground** and
 **Underground**. Each has an ordinary river on row 6. All pieces start
 Overground, and setup happens only Overground.
 
-**Ladders** sit on both levels at `(3, 9)`, `(6, 9)`, `(3, 3)`, and
-`(6, 3)`. Column 3 is the left-hand ladder and column 6 is its mirror on
-the right; each row has that pair, and Overground and Underground use the
-same four squares. Stepping onto a ladder moves the piece to the same
-square on the other level. The crossing costs one movement point, like any
+**Ladders** sit on both levels at `(3, 9)` and `(6, 3)`. `(3, 9)` is the
+left-hand ladder and `(6, 3)` is the right-hand ladder. Overground and
+Underground use those same two squares. Stepping onto a ladder moves the
+piece to the same square on the other level. The crossing costs one movement point, like any
 other step, and **ends that piece's movement for the turn immediately**.
 Leftover movement points are not used after the crossing. A friend on the
 far ladder blocks the step. An enemy on the far ladder is fought the same
