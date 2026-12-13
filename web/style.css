@@ -271,9 +271,13 @@ html, body {
 .token {
   position: absolute;
   pointer-events: auto;
-  transition: left 0.32s ease, top 0.32s ease;
   cursor: pointer;
   filter: drop-shadow(0 2px 3px rgba(0,0,0,0.5));
+}
+/* Slide with transform. Animating left/top on a filtered token makes Chrome
+   stretch the drop-shadow into a dark trail behind the piece. */
+.token.sliding {
+  transition: transform 0.32s ease;
 }
 .token svg { width: 100%; height: 100%; display: block; }
 .token.selected {
