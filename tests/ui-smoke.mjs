@@ -70,7 +70,14 @@ try {
   const agreed = await page.$eval('#voteResultText', el => el.textContent);
   assert.match(agreed, /Both votes are Flag/);
   await page.click('#voteGoBtn');
+  await page.waitForSelector('#extBlockedOverlay:not(.hidden)');
+  const blocked = await page.$eval('#extBlockedText', el => el.textContent);
+  assert.match(blocked, /Extensions unavailable on this map/);
+  assert.match(blocked, /fits 5/);
+  await page.click('#extBlockedBtn');
   await page.waitForSelector('.square.flag');
+  const extChip = await page.$eval('#extChip', el => el.textContent);
+  assert.match(extChip, /Extensions off/);
   const flags = await page.$$eval('.square.flag', els => els.length);
   assert.equal(flags, 2);
   assert.equal(errors.length, 0, errors.join('\n'));

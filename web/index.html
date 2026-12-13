@@ -13,6 +13,8 @@
   <header id="topbar">
     <h1>VIP</h1>
     <div id="mapChip" class="map-chip"></div>
+    <div id="extChip" class="ext-chip hidden"></div>
+    <div id="buffLine" class="buff-line hidden"></div>
     <div id="turnIndicator" class="turn-indicator"></div>
     <div id="statusLine" class="status-line"></div>
     <div class="topbar-actions">
@@ -26,6 +28,12 @@
       <h2 id="voteTitle">Choose a map</h2>
       <p id="voteHint" class="hint">Both players pick a map. A matching vote wins; otherwise a coin flip chooses one of the two.</p>
       <div id="voteGrid" class="vote-grid"></div>
+    </section>
+
+    <section id="extStage" class="vote-stage hidden">
+      <h2 id="extTitle">Extensions</h2>
+      <p id="extHint" class="hint"></p>
+      <div id="extChoices" class="ext-choices"></div>
     </section>
 
     <section id="boardWrap" class="board-wrap">
@@ -84,12 +92,19 @@
         </div>
 
         <div id="actionButtons" class="action-buttons">
+          <button id="fireBtn" class="btn btn-primary hidden">Fire arrow</button>
+          <button id="skipFireBtn" class="btn hidden">Skip firing — move</button>
           <button id="rollMoveBtn" class="btn btn-primary hidden">Roll Movement Die</button>
           <button id="stayBtn" class="btn hidden">Stay (Don't Move)</button>
           <button id="rescueBtn" class="btn btn-primary hidden">Attempt Rescue</button>
           <button id="endTurnBtn" class="btn hidden">End Turn</button>
         </div>
 
+        <div id="itemPanel" class="item-panel hidden">
+          <h3>Item Finder</h3>
+          <p id="itemLockNote" class="hint"></p>
+          <div id="itemButtons" class="item-buttons"></div>
+        </div>
         <div id="logPanel" class="log-panel"></div>
       </div>
     </aside>
@@ -132,6 +147,23 @@
     </div>
   </div>
 
+  <div id="extBlockedOverlay" class="overlay hidden">
+    <div class="overlay-box">
+      <h2>Extensions unavailable</h2>
+      <p id="extBlockedText"></p>
+      <button id="extBlockedBtn" class="btn btn-primary">Continue to setup</button>
+    </div>
+  </div>
+
+  <div id="extResultOverlay" class="overlay hidden">
+    <div class="overlay-box vote-result-box">
+      <h2 id="extResultTitle">Extensions</h2>
+      <p id="extResultText"></p>
+      <div id="extResultCards" class="vote-result-cards"></div>
+      <button id="extGoBtn" class="btn btn-primary">Continue</button>
+    </div>
+  </div>
+
   <div id="gameOverOverlay" class="overlay hidden">
     <div class="overlay-box">
       <h2 id="gameOverTitle">Game Over</h2>
@@ -151,6 +183,7 @@
 
 <script src="js/maps.js"></script>
 <script src="js/engine.js"></script>
+<script src="js/extensions.js"></script>
 <script src="js/pieces-art.js"></script>
 <script src="js/bot.js"></script>
 <script src="js/main.js"></script>

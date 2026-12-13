@@ -1,0 +1,314 @@
+// VIP extensions — optional sixth pieces, agreed after map voting.
+//
+// A map allows extensions only when every team has at least 6 playable
+// back-row squares (see VIPEngine.extensionAvailability). Both players must
+// vote Yes. Each player then adds exactly one extension piece.
+//
+// Piece rules (gameplay):
+//   Archer       — 2 arrows for the whole game, at most 1 per turn. May fire
+//                  then move, or skip and move. A miss (aim 1–3) ends the turn.
+//                  A hit (4–6) lets the target roll: 1–2 killed, 3–5 jailed,
+//                  6 armor. Range is 3, or 2 only while the Archer stands in
+//                  a trench. At 0 arrows the Archer has no special ability.
+//   Warrior      — movement −3 (allowance max(0, roll − 3); 0 ends the turn,
+//                  same as a sneaker rolling 1 — no forced minimum step) and
+//                  attack +3 on both attack and defense.
+//   Item Finder  — three single-use items, but only ONE may be used for the
+//                  entire game. The choice locks forever, including after
+//                  Shield's 5 turns expire. If this piece is killed (not
+//                  merely jailed), its effect ends immediately.
+//   Magic Woman  — orthogonal teammates (not herself) get +2 move and +2
+//                  attack while they are adjacent, and lose it the moment
+//                  either piece steps away. She is immortal: no piece can
+//                  attack, shoot, or capture her.
+//
+// Items:
+//   War Horn — +1 movement to every piece on the finder's team, rest of game.
+//   Shovel   — trench on the finder's current square. Non-VIPs may enter and
+//              must leave after 3 turns. VIPs cannot enter. Occupants are
+//              unattackable (no melee, no shot, no capture).
+//   Shield   — given to a teammate for 5 of that team's turns. Foes get −1
+//              attack against the bearer. If the bearer loses, a 6 saves them.
+//
+// Exposed as window.VIPExtensions. The engine calls these hooks at runtime.
+
+(function (global) {
+  'use strict';
+
+  const PIECES = [
+    {
+      id: 'archer',
+      name: 'Archer',
+      blurb: 'Two arrows for the game. Fire at most one per turn, then move — or skip and just move.',
+      bullets: [
+        'Range 3 (2 while standing in a trench). A miss ends the turn.',
+        'Hit: target rolls 1–2 killed, 3–5 jailed, 6 armor.',
+        'After both arrows, the Archer fights and moves as a normal piece.',
+      ],
+    },
+    {
+      id: 'warrior',
+      name: 'Warrior',
+      blurb: 'Heavy armor. Very strong in a fight, and slow.',
+      bullets: [
+        'Movement −3. A roll of 1–3 cannot move; the turn simply ends.',
+        'Attack +3 when attacking or defending.',
+      ],
+    },
+    {
+      id: 'item-finder',
+      name: 'Item Finder',
+      blurb: 'Carries three items and may use exactly one of them, ever.',
+      bullets: [
+        'War Horn, Shovel, or Shield. The choice locks for the rest of the game.',
+        'If the Item Finder is killed, that item’s effect ends at once.',
+      ],
+    },
+    {
+      id: 'magic-woman',
+      name: 'Magic Woman',
+      blurb: 'Immortal. Adjacent teammates hit harder and move farther.',
+      bullets: [
+        'Teammates orthogonally beside her get +2 attack and +2 movement.',
+        'The bonus ends the moment either of them steps away.',
+        'No piece can attack, shoot, or capture her.',
+      ],
+    },
+  ];
+
+  const ITEMS = [
+    {
+      id: 'war-horn',
+      name: 'War Horn',
+      summary: '+1 movement to every piece on your team for the rest of the game.',
+    },
+    {
+      id: 'shovel',
+      name: 'Shovel',
+      summary: 'Dig a trench on your square. Occupants are unattackable. Non-VIPs may stay at most 3 turns.',
+    },
+    {
+      id: 'shield',
+      name: 'Shield',
+      summary: 'Shield a teammate for 5 turns. Foes get −1 attack. A 6 on a loss saves the bearer.',
+    },
+  ];
+
+  const BY_PIECE = {};
+  PIECES.forEach(p => { BY_PIECE[p.id] = p; });
+  const BY_ITEM = {};
+  ITEMS.forEach(it => { BY_ITEM[it.id] = it; });
+
+  function pieceById(id) { return BY_PIECE[id] || null; }
+  function itemById(id) { return BY_ITEM[id] || null; }
+
+  function makePiece(team, type) {
+    const piece = {
+      id: team + '-' + type + '-ext',
+      type: type,
+      team: team,
+      col: null,
+      row: null,
+      level: 'over',
+      location: 'unplaced',
+      captorTeam: null,
+      trenchTurns: 0,
+      shield: null,
+    };
+    if (type === 'archer') {
+      piece.bulletsRemaining = 2;
+      piece.shotsThisTurn = 0;
+    }
+    if (type === 'item-finder') {
+      piece.itemUsed = null;
+      piece.items = ITEMS.map(it => it.id);
+    }
+    return piece;
+  }
+
+  function resolveExtensionsVote(vote1, vote2) {
+    const yes = v => v === true || v === 'yes' || v === 'Yes';
+    const a = yes(vote1);
+    const b = yes(vote2);
+    return { votes: [a, b], extensionsEnabled: a && b };
+  }
+
+  // Uniform coin flip. Pass a unit interval from the game RNG, or omit it
+  // to draw from Math.random(). true = Yes.
+  function cpuExtensionsVote(random01) {
+    const r = typeof random01 === 'number' ? random01 : Math.random();
+    return r < 0.5;
+  }
+
+  function cpuExtensionPick(random01) {
+    const r = typeof random01 === 'number' ? random01 : Math.random();
+    const i = Math.min(PIECES.length - 1, Math.floor(r * PIECES.length));
+    return PIECES[i].id;
+  }
+
+  function isTrenchAt(state, col, row, level) {
+    const lv = level || 'over';
+    return (state && state.trenches || []).some(t =>
+      t.col === col && t.row === row && (t.level || 'over') === lv);
+  }
+
+  // Magic Woman is always immortal. Anyone standing in a trench is
+  // unattackable while they remain on that square. Nothing else is.
+  function isUnattackable(state, piece) {
+    if (!piece || piece.location !== 'board') return false;
+    if (piece.type === 'magic-woman') return true;
+    return isTrenchAt(state, piece.col, piece.row, piece.level);
+  }
+
+  // Archer range is 2 only when the Archer itself occupies a trench.
+  // A trench nearby, under the arrow, or under the target does not count.
+  function shooterInTrench(state, piece) {
+    if (!piece || piece.location !== 'board') return false;
+    return isTrenchAt(state, piece.col, piece.row, piece.level);
+  }
+
+  function friendlyMagicWomanAdjacent(state, piece) {
+    if (!piece || piece.location !== 'board' || piece.type === 'magic-woman') return false;
+    const lv = piece.level || 'over';
+    return state.pieces.some(mw =>
+      mw.type === 'magic-woman' &&
+      mw.team === piece.team &&
+      mw.location === 'board' &&
+      (mw.level || 'over') === lv &&
+      Math.abs(mw.col - piece.col) + Math.abs(mw.row - piece.row) === 1);
+  }
+
+  function movementBonus(state, piece) {
+    if (!state || !piece) return 0;
+    let bonus = 0;
+    if ((state.warHorns || []).some(w => w.team === piece.team)) bonus += 1;
+    if (friendlyMagicWomanAdjacent(state, piece)) bonus += 2;
+    return bonus;
+  }
+
+  function attackAura(state, piece) {
+    if (!state || !piece) return 0;
+    return friendlyMagicWomanAdjacent(state, piece) ? 2 : 0;
+  }
+
+  function receivesAura(state, piece) {
+    return friendlyMagicWomanAdjacent(state, piece);
+  }
+
+  function hasActiveShield(piece) {
+    return !!(piece && piece.shield && piece.shield.turnsRemaining > 0);
+  }
+
+  function finderAlive(piece) {
+    return piece && piece.type === 'item-finder' && piece.location !== 'dead' && piece.location !== 'unplaced';
+  }
+
+  function legalItems(state, finder) {
+    if (!finderAlive(finder) || finder.itemUsed) return [];
+    return ITEMS.filter(it => {
+      if (it.id === 'shovel') return finder.location === 'board';
+      return true;
+    }).map(it => it.id);
+  }
+
+  function useItem(state, finderId, itemId, opts) {
+    const finder = state.pieces.find(p => p.id === finderId);
+    const options = opts || {};
+    if (!finder || finder.type !== 'item-finder') return { ok: false, reason: 'not-finder' };
+    if (finder.location === 'dead' || finder.location === 'unplaced') return { ok: false, reason: 'unavailable' };
+    if (finder.itemUsed) return { ok: false, reason: 'locked' };
+    if (!BY_ITEM[itemId]) return { ok: false, reason: 'bad-item' };
+    if (legalItems(state, finder).indexOf(itemId) < 0) return { ok: false, reason: 'illegal' };
+
+    if (itemId === 'shovel') {
+      if (finder.location !== 'board') return { ok: false, reason: 'not-on-board' };
+      const lv = finder.level || 'over';
+      if (isTrenchAt(state, finder.col, finder.row, lv)) return { ok: false, reason: 'already-trench' };
+      state.trenches = state.trenches || [];
+      state.trenches.push({
+        sourceId: finder.id,
+        team: finder.team,
+        col: finder.col,
+        row: finder.row,
+        level: lv,
+      });
+    } else if (itemId === 'war-horn') {
+      state.warHorns = state.warHorns || [];
+      state.warHorns.push({ sourceId: finder.id, team: finder.team });
+    } else if (itemId === 'shield') {
+      const target = state.pieces.find(p => p.id === options.targetId);
+      if (!target || target.team !== finder.team || target.location === 'dead') {
+        return { ok: false, reason: 'bad-target' };
+      }
+      target.shield = { sourceId: finder.id, turnsRemaining: 5 };
+    }
+
+    finder.itemUsed = itemId;
+    return { ok: true, itemId: itemId, sourceId: finder.id };
+  }
+
+  function mustLeaveTrench(state, piece) {
+    if (!piece || piece.location !== 'board') return false;
+    if (!isTrenchAt(state, piece.col, piece.row, piece.level)) return false;
+    return (piece.trenchTurns || 0) >= 3;
+  }
+
+  function tickEndOfTurn(state, team) {
+    state.pieces.forEach(p => {
+      if (p.team !== team) return;
+      if (p.location === 'board' && isTrenchAt(state, p.col, p.row, p.level)) {
+        p.trenchTurns = (p.trenchTurns || 0) + 1;
+      } else if (p.location === 'board') {
+        p.trenchTurns = 0;
+      }
+      if (p.shield && p.shield.turnsRemaining > 0) {
+        p.shield.turnsRemaining -= 1;
+        if (p.shield.turnsRemaining <= 0) p.shield = null;
+      }
+    });
+  }
+
+  function prepareTurn(state, team) {
+    state.pieces.forEach(p => {
+      if (p.team === team && p.type === 'archer') p.shotsThisTurn = 0;
+    });
+  }
+
+  function onPieceDied(state, piece) {
+    if (!piece || piece.type !== 'item-finder') return;
+    const id = piece.id;
+    const removed = (state.trenches || []).filter(t => t.sourceId === id);
+    state.trenches = (state.trenches || []).filter(t => t.sourceId !== id);
+    state.warHorns = (state.warHorns || []).filter(w => w.sourceId !== id);
+    const squares = new Set(removed.map(t => (t.level || 'over') + ':' + t.col + ',' + t.row));
+    state.pieces.forEach(p => {
+      if (p.shield && p.shield.sourceId === id) p.shield = null;
+      if (p.location === 'board') {
+        const key = (p.level || 'over') + ':' + p.col + ',' + p.row;
+        if (squares.has(key)) p.trenchTurns = 0;
+      }
+    });
+  }
+
+  const api = {
+    PIECES, ITEMS,
+    pieceById, itemById, makePiece,
+    resolveExtensionsVote, cpuExtensionsVote, cpuExtensionPick,
+    isTrenchAt, isUnattackable, shooterInTrench,
+    movementBonus, attackAura, receivesAura, hasActiveShield,
+    legalItems, useItem, mustLeaveTrench,
+    tickEndOfTurn, prepareTurn, onPieceDied,
+    friendlyMagicWomanAdjacent,
+  };
+
+  global.VIPExtensions = api;
+  if (global.VIPEngine) {
+    global.VIPEngine.resolveExtensionsVote = resolveExtensionsVote;
+    global.VIPEngine.cpuExtensionsVote = cpuExtensionsVote;
+    global.VIPEngine.cpuExtensionPick = cpuExtensionPick;
+    global.VIPEngine.EXTENSIONS = PIECES;
+    global.VIPEngine.extensionById = pieceById;
+    global.VIPEngine.ITEMS = ITEMS;
+    global.VIPEngine.isUnattackable = isUnattackable;
+  }
+})(window);

@@ -210,27 +210,40 @@
     };
   }
 
-  function movementModifier(type, piece) {
-    if (type === 'sneaker' && piece && piece.level === 'under') return 0;
-    switch (type) {
-      case 'doctor': return 1;
-      case 'vip': return -1;
-      case 'sneaker': return -1;
-      default: return 0;
-    }
+  function movementModifier(type, piece, state) {
+    // Warrior: −3. Allowance is max(0, roll − 3). Rolls of 1–3 yield 0 and
+    // the turn ends with no step — the same path a sneaker uses on a roll of
+    // 1. There is no forced minimum of 1, so a low roll cannot softlock.
+    let mod;
+    if (type === 'sneaker' && piece && piece.level === 'under') mod = 0;
+    else if (type === 'doctor') mod = 1;
+    else if (type === 'vip' || type === 'sneaker') mod = -1;
+    else if (type === 'warrior') mod = -3;
+    else mod = 0;
+    if (state && piece && global.VIPExtensions) mod += global.VIPExtensions.movementBonus(state, piece);
+    return mod;
   }
 
-  function attackModifier(piece, state) {
+  function attackModifier(piece, state, opponent) {
     const map = state ? mapOf(state) : CLASSIC;
-    if (piece.type === 'doctor') return -1;
-    if (piece.type !== 'vip') return 0;
-    if (onCombatLine(map, piece)) return 1;
-    const home = state ? territoryOf(state, piece.col, piece.row) : territoryOf(piece.row);
-    return home === piece.team ? 1 : 2;
+    let mod = 0;
+    if (piece.type === 'doctor') mod = -1;
+    else if (piece.type === 'vip') {
+      if (onCombatLine(map, piece)) mod = 1;
+      else {
+        const home = state ? territoryOf(state, piece.col, piece.row) : territoryOf(piece.row);
+        mod = home === piece.team ? 1 : 2;
+      }
+    } else if (piece.type === 'warrior') mod = 3;
+    if (state && global.VIPExtensions) {
+      mod += global.VIPExtensions.attackAura(state, piece);
+      if (opponent && global.VIPExtensions.hasActiveShield(opponent)) mod -= 1;
+    }
+    return mod;
   }
 
-  function computeAllowance(type, dieRoll, piece) {
-    return Math.max(0, dieRoll + movementModifier(type, piece));
+  function computeAllowance(type, dieRoll, piece, state) {
+    return Math.max(0, dieRoll + movementModifier(type, piece, state));
   }
 
   function createInitialState(mapId) {
@@ -249,6 +262,10 @@
       eliminated: [],
       cpuTeams: [],
       mode: 'human',
+      extensionsEnabled: false,
+      extensionPicks: {},
+      trenches: [],
+      warHorns: [],
       log: [],
     };
   }
@@ -261,12 +278,23 @@
     return mode === 'bot' ? ['north'] : [];
   }
 
-  function createMatch(mapId, mode) {
+  function createMatch(mapId, mode, options) {
     const state = createInitialState(mapId);
     const map = mapOf(state);
+    const opts = options || {};
     state.mode = mode || 'human';
     state.cpuTeams = cpuTeamsFor(map, state.mode);
     state.pieces = map.teams.flatMap(t => makeSquad(t));
+    const availability = extensionAvailability(map.id);
+    state.extensionsEnabled = !!(opts.extensionsEnabled && availability.allowed);
+    if (state.extensionsEnabled && opts.picks && global.VIPExtensions) {
+      map.teams.forEach(t => {
+        const type = opts.picks[t];
+        if (!type || !global.VIPExtensions.pieceById(type)) return;
+        state.pieces.push(global.VIPExtensions.makePiece(t, type));
+        state.extensionPicks[t] = type;
+      });
+    }
     return state;
   }
 
@@ -308,6 +336,8 @@
 
   function fightBlocked(state, viewer, target) {
     if (!viewer || !target) return false;
+    // Trench occupants and the Magic Woman cannot be attacked or captured.
+    if (global.VIPExtensions && global.VIPExtensions.isUnattackable(state, target)) return true;
     if (isProtectedSneaker(state, target)) return true;
     const tArea = target.type === 'sneaker'
       ? sneakerAreaAt(state, target.col, target.row, target.level) : null;
@@ -358,6 +388,7 @@
     if (vip && !(piece.type === 'vip' && piece.team === vip.owner)) return true;
     const area = sneakerAreaAt(state, col, row, lv);
     if (area && !sneakerAllowed(area, piece.team, piece.type)) return true;
+    if (piece.type === 'vip' && global.VIPExtensions && global.VIPExtensions.isTrenchAt(state, col, row, lv)) return true;
     return false;
   }
 
@@ -390,6 +421,7 @@
       if (occ && occ.team === piece.team) return null;
       if (occ && occ.team !== piece.team) {
         if (terrainBlocks(state, piece, nc, nr, level)) return null;
+        if (global.VIPExtensions && global.VIPExtensions.isUnattackable(state, occ)) return null;
         return {
           col: nc, row: nr, level,
           assault: { enemyId: occ.id, destCol: dest.col, destRow: dest.row, destLevel: dest.level },
@@ -608,6 +640,10 @@
     return mapOf(state).teams.filter(t => !gone.includes(t));
   }
 
+  function noteDeath(state, piece) {
+    if (piece && global.VIPExtensions) global.VIPExtensions.onPieceDied(state, piece);
+  }
+
   function eliminatePlayer(state, loser, conqueror, reason) {
     if (!state.eliminated) state.eliminated = [];
     if (!state.eliminated.includes(loser)) state.eliminated.push(loser);
@@ -622,6 +658,7 @@
         p.location = 'dead';
         p.col = null; p.row = null;
         p.jailId = null; p.jailSlot = null;
+        noteDeath(state, p);
       }
     }
     state.reserve[loser] = [];
@@ -657,8 +694,8 @@
 
   function computeFightScores(attacker, defender, attackerDie, defenderDie, state) {
     const map = state ? mapOf(state) : CLASSIC;
-    const aMod = attackModifier(attacker, state);
-    const dMod = attackModifier(defender, state);
+    const aMod = attackModifier(attacker, state, defender);
+    const dMod = attackModifier(defender, state, attacker);
     const attackerScore = attackerDie + aMod;
     const defenderScore = defenderDie + dMod;
     const result = {
@@ -714,6 +751,11 @@
     const winner = winnerSide === 'attacker' ? attacker : defender;
     result.loserId = loser.id;
 
+    if (global.VIPExtensions && global.VIPExtensions.isUnattackable(state, loser)) {
+      result.loserOutcome = 'unattackable';
+      return result;
+    }
+
     if (loser.type === 'vip') {
       const defeated = defeatVip(state, loser, winner.team, 'vip');
       result.loserOutcome = defeated.gameOver ? 'vip-captured' : 'vip-eliminated';
@@ -740,6 +782,7 @@
         loser.location = 'dead';
         loser.col = null; loser.row = null;
         result.loserOutcome = 'killed';
+        noteDeath(state, loser);
       } else {
         const dest = sendToJailOrReserve(state, loser, winner.team);
         result.loserOutcome = dest.where;
@@ -762,11 +805,35 @@
     return result;
   }
 
-  function resolveFight(state, attacker, defender, attackerDie, defenderDie, deathDie) {
+  function resolveFight(state, attacker, defender, attackerDie, defenderDie, deathDie, shieldDie) {
+    if (global.VIPExtensions && global.VIPExtensions.isUnattackable(state, defender)) {
+      return {
+        blocked: true,
+        reason: 'unattackable',
+        winnerSide: null,
+        loserOutcome: null,
+        attacker: attacker && attacker.id,
+        defender: defender && defender.id,
+      };
+    }
     const scores = computeFightScores(attacker, defender, attackerDie, defenderDie, state);
     if (scores.needsReroll) return scores;
+    const loser = scores.winnerSide === 'attacker' ? defender : attacker;
+    if (global.VIPExtensions && global.VIPExtensions.hasActiveShield(loser)) {
+      if (shieldDie == null) {
+        return Object.assign({}, scores, { needsShieldSave: true, loserId: loser.id });
+      }
+      if (shieldDie === 6) {
+        return Object.assign({}, scores, {
+          loserOutcome: 'shield-save',
+          saved: true,
+          shieldDie: shieldDie,
+          loserId: loser.id,
+        });
+      }
+    }
     const outcome = applyFightOutcome(state, attacker, defender, scores.winnerSide, deathDie);
-    return Object.assign({}, scores, outcome);
+    return Object.assign({}, scores, outcome, { shieldDie: shieldDie == null ? null : shieldDie });
   }
 
   function applyLava(state, piece) {
@@ -785,10 +852,12 @@
     if (piece.type === 'vip') {
       const captor = otherTeam(piece.team);
       const defeated = defeatVip(state, piece, captor, 'volcano');
+      noteDeath(state, piece);
       return { erupted: true, died: true, outcome: 'vip-captured', gameOver: defeated.gameOver };
     }
     piece.location = 'dead';
     piece.col = null; piece.row = null;
+    noteDeath(state, piece);
     return { erupted: true, died: true, outcome: 'killed', gameOver: false };
   }
 
@@ -922,6 +991,160 @@
     return 'default';
   }
 
+  function extensionAvailability(mapId) {
+    const map = mapById(mapId);
+    const scratch = { mapId: map.id, pieces: [] };
+    const byTeam = {};
+    let min = Infinity;
+    map.teams.forEach(team => {
+      const n = homeSquares(map, team).filter(s => {
+        if (!isSetupSquareLegal(s.col, s.row, team, scratch, 'normal')) return false;
+        const area = sneakerAreaAt(scratch, s.col, s.row, 'over');
+        if (area && !sneakerAllowed(area, team, 'normal')) return false;
+        return true;
+      }).length;
+      byTeam[team] = n;
+      if (n < min) min = n;
+    });
+    if (!isFinite(min)) min = 0;
+    return { mapId: map.id, allowed: min >= 6, min: min, byTeam: byTeam };
+  }
+
+  function backRowCapacity(mapId, team) {
+    return extensionAvailability(mapId).byTeam[team] || 0;
+  }
+
+  // Range is 3, or 2 only while the shooter is standing in a trench.
+  function archerRange(state, piece) {
+    if (global.VIPExtensions && global.VIPExtensions.shooterInTrench(state, piece)) return 2;
+    return 3;
+  }
+
+  function canArcherFire(piece) {
+    return !!(piece && piece.type === 'archer' && piece.location === 'board' &&
+      (piece.bulletsRemaining || 0) > 0 && (piece.shotsThisTurn || 0) < 1);
+  }
+
+  function bulletAdvance(state, piece, from, dc, dr) {
+    const map = mapOf(state);
+    const level = from.level || 'over';
+    let nc = from.col + dc;
+    let nr = from.row + dr;
+    if (wallBetween(map, from.col, from.row, nc, nr)) return null;
+    if (!inBoard(map, nc, nr) && !isCenter(map, nc, nr) && !isHopRiver(map, nc, nr)) return null;
+    if (isCenter(map, nc, nr) || isHopRiver(map, nc, nr)) {
+      let guard = 0;
+      while ((isCenter(map, nc, nr) || isHopRiver(map, nc, nr)) && guard++ < 8) {
+        const pc = nc;
+        const pr = nr;
+        nc += dc;
+        nr += dr;
+        if (wallBetween(map, pc, pr, nc, nr)) return null;
+      }
+    }
+    if (!inBoard(map, nc, nr)) return null;
+    if (isSolidRiver(map, nc, nr) || isHopRiver(map, nc, nr) || isCenter(map, nc, nr)) return null;
+    const occ = getPieceAt(state, nc, nr, level);
+    if (occ) {
+      if (global.VIPExtensions && global.VIPExtensions.isUnattackable(state, occ)) {
+        return { blocked: true, unattackable: true };
+      }
+      if (occ.team === piece.team || occ.id === piece.id) return { blocked: true };
+      return { col: nc, row: nr, level: level, enemy: occ };
+    }
+    if (terrainBlocks(state, piece, nc, nr, level)) return { blocked: true };
+    return { col: nc, row: nr, level: level };
+  }
+
+  function archerTargets(state, piece) {
+    const range = archerRange(state, piece);
+    const origin = { col: piece.col, row: piece.row, level: piece.level || 'over' };
+    const rays = [];
+    const targets = [];
+    if (!piece || piece.location !== 'board') return { range: range, rays: rays, targets: targets };
+    for (const [dc, dr] of NEIGHBOR_ORDER) {
+      const squares = [];
+      let cursor = origin;
+      let enemy = null;
+      for (let step = 0; step < range; step++) {
+        const next = bulletAdvance(state, piece, cursor, dc, dr);
+        if (!next || next.blocked) break;
+        squares.push({
+          col: next.col, row: next.row, level: next.level,
+          enemyId: next.enemy ? next.enemy.id : null,
+        });
+        if (next.enemy) { enemy = next.enemy; break; }
+        cursor = next;
+      }
+      if (!squares.length) continue;
+      const ray = { dc: dc, dr: dr, squares: squares, enemy: enemy };
+      rays.push(ray);
+      if (enemy) {
+        targets.push({
+          enemy: enemy,
+          col: enemy.col,
+          row: enemy.row,
+          level: enemy.level || 'over',
+          squares: squares,
+        });
+      }
+    }
+    return { range: range, rays: rays, targets: targets };
+  }
+
+  function resolveArcherShot(state, archer, target, aimDie, armorDie) {
+    if (!archer || archer.type !== 'archer') return { ok: false, reason: 'not-archer' };
+    if ((archer.bulletsRemaining || 0) <= 0) return { ok: false, reason: 'empty' };
+    if ((archer.shotsThisTurn || 0) >= 1) return { ok: false, reason: 'cap' };
+    if (archer.location !== 'board') return { ok: false, reason: 'off-board' };
+
+    let enemy = null;
+    if (target) {
+      const id = target.id || target;
+      enemy = state.pieces.find(p => p.id === id) || null;
+      if (!enemy || enemy.location !== 'board') return { ok: false, reason: 'missing-target' };
+      if (global.VIPExtensions && global.VIPExtensions.isUnattackable(state, enemy)) {
+        return { ok: false, reason: 'unattackable' };
+      }
+      const info = archerTargets(state, archer);
+      if (!info.targets.some(t => t.enemy.id === enemy.id)) return { ok: false, reason: 'out-of-range' };
+    }
+
+    archer.bulletsRemaining -= 1;
+    archer.shotsThisTurn = (archer.shotsThisTurn || 0) + 1;
+    const left = archer.bulletsRemaining;
+
+    if (!enemy) return { ok: true, result: 'spent', turnEnds: false, bulletsRemaining: left };
+
+    const aim = aimDie;
+    if (aim <= 3) {
+      return { ok: true, result: 'miss', aimDie: aim, turnEnds: true, bulletsRemaining: left };
+    }
+    const armor = armorDie;
+    if (armor <= 2) {
+      if (enemy.type === 'vip') {
+        const defeated = defeatVip(state, enemy, archer.team, 'arrow');
+        noteDeath(state, enemy);
+        return {
+          ok: true, result: 'killed',
+          outcome: defeated.gameOver ? 'vip-captured' : 'vip-eliminated',
+          aimDie: aim, armorDie: armor, turnEnds: false,
+          gameOver: !!defeated.gameOver, bulletsRemaining: left,
+        };
+      }
+      enemy.location = 'dead';
+      enemy.col = null;
+      enemy.row = null;
+      noteDeath(state, enemy);
+      return { ok: true, result: 'killed', outcome: 'killed', aimDie: aim, armorDie: armor, turnEnds: false, bulletsRemaining: left };
+    }
+    if (armor <= 5) {
+      const dest = sendToJailOrReserve(state, enemy, archer.team);
+      return { ok: true, result: 'jail', outcome: dest.where, aimDie: aim, armorDie: armor, turnEnds: false, bulletsRemaining: left };
+    }
+    return { ok: true, result: 'armor', aimDie: aim, armorDie: armor, turnEnds: false, bulletsRemaining: left };
+  }
+
   function resolveMapVote(vote1, vote2, random01) {
     const r = typeof random01 === 'number' ? random01 : 0;
     if (vote1 === vote2) {
@@ -990,6 +1213,8 @@
     promoteReserveIfWaiting, isSetupSquareLegal, legalSetupSquares, homeSquares,
     squareKind, wallsAround, wallBetween, isLava, isVolcano, isBridge, onCombatLine,
     resolveMapVote, cpuMapVote, resetCpuMapVote, enemyFlags, linkAt, canUseLink,
+    extensionAvailability, backRowCapacity,
+    archerRange, canArcherFire, archerTargets, resolveArcherShot, noteDeath,
     MAP_IDS: Maps.ORDER.map(m => m.id),
     MAPS: Maps.ORDER,
   };
