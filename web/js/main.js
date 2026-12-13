@@ -12,6 +12,10 @@
   };
 
   let botDelay = 480;
+  // A finished CPU action stays on screen briefly, then that side ends
+  // its own turn. Fast mode (botDelay <= 200) skips the pause.
+  const CPU_READ_BEAT_MS = 700;
+  let flowSerial = 0;
 
   const dom = {
     boardsMount: document.getElementById('boardsMount'),
@@ -1467,10 +1471,7 @@
     const shotResult = await runArcherShot(piece, ray.enemy || null);
     if (state.phase === 'gameover') { showGameOver(); return; }
     if (!shotResult || !shotResult.ok) {
-      dom.turnHint.textContent = 'That shot cannot be taken.';
-      dom.endTurnBtn.classList.remove('hidden');
-      ui.mode = 'turn-end-ready';
-      setBusy(false);
+      await offerEndTurn('That shot cannot be taken.');
       return;
     }
     if (shotResult.turnEnds || piece.location !== 'board') {
@@ -1524,8 +1525,7 @@
     syncTokens();
     refreshItemPanel();
     await delay(botDelay > 200 ? 400 : 20);
-    if (botDelay > 200) await waitForContinue(dom.fightContinueBtn);
-    dom.fightOverlay.classList.add('hidden');
+    await settleFightOverlay();
     return outcome;
   }
 
@@ -1597,10 +1597,7 @@
     const allowance = E.computeAllowance(piece.type, val, piece, state);
     log(describePiece(piece) + ' rolls ' + val + modifierNote(piece) + ' → can move up to ' + allowance + '.');
     if (allowance === 0) {
-      dom.turnHint.textContent = 'No movement possible (rolled ' + val + ').';
-      dom.endTurnBtn.classList.remove('hidden');
-      ui.mode = 'turn-end-ready';
-      setBusy(false);
+      await offerEndTurn('No movement possible (rolled ' + val + ').');
       return;
     }
     ui.moveAllowance = allowance;
@@ -1637,9 +1634,7 @@
   dom.stayBtn.addEventListener('click', () => {
     clearSquareHighlights();
     dom.stayBtn.classList.add('hidden');
-    dom.turnHint.textContent = 'No move made this turn.';
-    dom.endTurnBtn.classList.remove('hidden');
-    ui.mode = 'turn-end-ready';
+    offerEndTurn('No move made this turn.');
   });
 
   async function handleDestinationClick(col, row, level) {
@@ -1706,14 +1701,12 @@
     const cap = typeof allowance === 'number' ? allowance : ui.moveAllowance;
     const path = E.findPath(state, piece, hit.col, hit.row, hit.level || piece.level || 'over', cap);
     if (!path) {
-      dom.turnHint.textContent = 'That square can no longer be reached.';
-      dom.endTurnBtn.classList.remove('hidden');
-      ui.mode = 'turn-end-ready';
-      setBusy(false);
+      await offerEndTurn('That square can no longer be reached.');
       return;
     }
     const walked = await walkPath(piece, path);
     if (walked === 'over') return;
+    if (isCpu(piece.team) && piece.location === 'board' && piece.col != null) Bot.noteVisited(piece);
     if (walked !== 'arrived') { await requestEndTurn(); return; }
     if (hit.assault) await resolveAssault(piece, hit.assault);
     else await resolveArrival(piece);
@@ -1848,8 +1841,7 @@
         dom.fightResultText.textContent = describePiece(loserPreview) + ' is saved by the shield (rolled 6).';
         log(dom.fightResultText.textContent, true);
         await delay(botDelay > 200 ? 400 : 20);
-        if (botDelay > 200) await waitForContinue(dom.fightContinueBtn);
-        dom.fightOverlay.classList.add('hidden');
+        await settleFightOverlay();
         syncTokens();
         return saved;
       }
@@ -1886,8 +1878,7 @@
     }
     applyLoserVisual(loser, outcome);
     await delay(botDelay > 200 ? 400 : 20);
-    if (botDelay > 200) await waitForContinue(dom.fightContinueBtn);
-    dom.fightOverlay.classList.add('hidden');
+    await settleFightOverlay();
     syncTokens();
     return outcome;
   }
@@ -1916,10 +1907,7 @@
     if (piece.location !== 'board') { await requestEndTurn(); return; }
     const elig = E.jailEligibleForRescue(state, piece);
     if (!elig) {
-      dom.turnHint.textContent = 'Move complete.';
-      dom.endTurnBtn.classList.remove('hidden');
-      ui.mode = 'turn-end-ready';
-      setBusy(false);
+      await offerEndTurn('Move complete.');
       return;
     }
     if (isCpu(piece.team)) {
@@ -2113,7 +2101,6 @@
     await delay(Math.min(botDelay, 300));
     clearSquareHighlights();
     await finishMove(piece, dest, allowance);
-    if (piece.location === 'board' && piece.col != null) Bot.noteVisited(piece);
   }
 
   async function startForcedFight() {
@@ -2170,10 +2157,49 @@
   });
 
   dom.endTurnBtn.addEventListener('click', () => {
+    if (!E.requiresHumanTurnEnd(state)) return;
     if (ui.mode === 'turn-end-ready' || ui.mode === 'rescue-decision') endTurn();
   });
 
+  function bumpFlow() { flowSerial += 1; }
+
+  function cpuReadBeatMs() {
+    return botDelay > 200 ? CPU_READ_BEAT_MS : 0;
+  }
+
+  async function pauseSoCpuActionCanBeSeen() {
+    const ms = cpuReadBeatMs();
+    if (ms > 0) await delay(ms);
+  }
+
+  // Humans dismiss a fight by clicking Continue. A CPU fight closes itself
+  // after the same readable beat, with no button.
+  async function settleFightOverlay() {
+    if (state && !E.requiresHumanTurnEnd(state)) {
+      dom.fightContinueBtn.classList.add('hidden');
+      await pauseSoCpuActionCanBeSeen();
+    } else if (botDelay > 200) {
+      await waitForContinue(dom.fightContinueBtn);
+    }
+    dom.fightOverlay.classList.add('hidden');
+  }
+
+  // Quiet human turns wait on End Turn. The same moment on a CPU turn
+  // passes by itself.
+  async function offerEndTurn(hint) {
+    if (hint) dom.turnHint.textContent = hint;
+    if (!E.requiresHumanTurnEnd(state)) {
+      await requestEndTurn();
+      return;
+    }
+    dom.endTurnBtn.textContent = 'End Turn';
+    dom.endTurnBtn.classList.remove('hidden');
+    ui.mode = 'turn-end-ready';
+    setBusy(false);
+  }
+
   function endTurn() {
+    bumpFlow();
     ui.selectedPieceId = null;
     ui.reachable = [];
     ui.pendingRescue = null;
@@ -2187,19 +2213,25 @@
   }
 
   async function requestEndTurn() {
-    if (isCpu(state.turn)) {
-      dom.rescueBtn.classList.add('hidden');
-      dom.turnHint.textContent = teamLabel(state.turn) + ' finished. Click Continue when you’re ready.';
-      dom.endTurnBtn.textContent = 'Continue';
-      ui.mode = 'bot-turn-end';
-      if (botDelay > 200) await waitForContinue(dom.endTurnBtn);
+    if (!E.requiresHumanTurnEnd(state)) {
+      const serial = flowSerial;
+      hideAllActionButtons();
       dom.endTurnBtn.textContent = 'End Turn';
+      ui.mode = 'bot-turn-end';
+      setBusy(true);
+      await pauseSoCpuActionCanBeSeen();
+      if (serial !== flowSerial) return;
+      if (!state || state.phase === 'gameover') return;
+      if (E.requiresHumanTurnEnd(state)) return;
+      endTurn();
+      return;
     }
     endTurn();
   }
 
   dom.undoBtn.addEventListener('click', () => {
     if (history.length === 0 || ui.busy) return;
+    bumpFlow();
     state = history.pop();
     ui.selectedPieceId = null;
     ui.reachable = [];
@@ -2235,6 +2267,7 @@
   });
 
   function resetGame() {
+    bumpFlow();
     history = [];
     if (Bot.resetMemory) Bot.resetMemory();
     animatingRemoval.clear();
@@ -2290,6 +2323,29 @@
   }
   resetGame();
 
+  function placeSquadForPlay(team) {
+    const plan = Bot.chooseSetupPlacement(state, team);
+    const seq = [
+      ['sneaker', plan.sneaker],
+      ['doctor', plan.doctor],
+      ['vip', plan.vip],
+      ['normal', plan.normals[0]],
+      ['normal', plan.normals[1]],
+    ];
+    if (plan.extension) seq.push([plan.extensionType, plan.extension]);
+    seq.forEach(function (pair) {
+      const type = pair[0];
+      const sq = pair[1];
+      if (!sq) return;
+      const p = state.pieces.find(x => x.team === team && x.type === type && x.location === 'unplaced');
+      if (!p) return;
+      p.col = sq.col;
+      p.row = sq.row;
+      p.level = 'over';
+      p.location = 'board';
+    });
+  }
+
   window.__VIP_DEBUG__ = {
     get state() { return state; },
     get ui() { return ui; },
@@ -2305,6 +2361,81 @@
       dom.extBlockedOverlay.classList.add('hidden');
       dom.handoffOverlay.classList.add('hidden');
       beginMatch(mapId || 'classic');
+    },
+    // Pieces are set up and `turn` is to move. auto:false leaves the turn
+    // sitting there so a test can script the action.
+    startPlaying(mode, mapId, turn, opts) {
+      const options = opts || {};
+      bumpFlow();
+      gameMode = mode || 'human';
+      extensionsOn = false;
+      extensionPicks = {};
+      clearExtensionDraft();
+      history = [];
+      animatingRemoval.clear();
+      tokenEls.forEach(el => el.remove());
+      tokenEls.clear();
+      dom.logPanel.innerHTML = '';
+      dom.fightOverlay.classList.add('hidden');
+      dom.gameOverOverlay.classList.add('hidden');
+      dom.handoffOverlay.classList.add('hidden');
+      dom.voteResultOverlay.classList.add('hidden');
+      dom.extResultOverlay.classList.add('hidden');
+      dom.extBlockedOverlay.classList.add('hidden');
+      dom.voteStage.classList.add('hidden');
+      dom.extStage.classList.add('hidden');
+      dom.modeSelectPanel.classList.add('hidden');
+      dom.setupPanel.classList.add('hidden');
+      dom.rollOffPanel.classList.add('hidden');
+      dom.sidePanel.classList.remove('hidden');
+      dom.boardWrap.classList.remove('hidden');
+      dom.playPanel.classList.remove('hidden');
+      state = E.createMatch(mapId || 'classic', gameMode);
+      state.matchLive = true;
+      if (Bot.resetMemory) Bot.resetMemory();
+      E.mapOf(state).teams.forEach(placeSquadForPlay);
+      state.phase = 'playing';
+      state.turn = turn || E.mapOf(state).turnOrder[0];
+      ui.selectedPieceId = null;
+      ui.reachable = [];
+      ui.pendingRescue = null;
+      ui.moveAllowance = null;
+      buildBoard();
+      syncTokens();
+      renderExtChip();
+      updateUndoButton();
+      hideAllActionButtons();
+      dom.endTurnBtn.textContent = 'End Turn';
+      if (options.auto !== false) beginTurn();
+      else {
+        ui.mode = 'idle';
+        setBusy(false);
+        renderTurnIndicator();
+      }
+    },
+    async arrive(pieceId) {
+      const piece = getPiece(pieceId);
+      setBusy(true);
+      ui.mode = 'resolving';
+      syncTokens();
+      await resolveArrival(piece);
+    },
+    async playMove(pieceId, col, row, level) {
+      const piece = getPiece(pieceId);
+      setBusy(true);
+      ui.mode = 'resolving';
+      syncTokens();
+      await finishMove(piece, { col: col, row: row, level: level || piece.level || 'over' }, 8);
+    },
+    async extensionShot(archerId, enemyId) {
+      const piece = getPiece(archerId);
+      const enemy = enemyId ? getPiece(enemyId) : null;
+      setBusy(true);
+      ui.mode = 'resolving';
+      const shotResult = await runArcherShot(piece, enemy);
+      if (state.phase === 'gameover') { showGameOver(); return shotResult && shotResult.result; }
+      await requestEndTurn();
+      return shotResult && shotResult.result;
     },
     setFast(on) { botDelay = on ? 0 : 480; },
   };

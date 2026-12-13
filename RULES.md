@@ -110,6 +110,12 @@ On a player's turn:
    mover and the mover's piece remains adjacent to another surviving
    enemy piece, in which case see §4.3 (forced immediate counter-fight).
 
+**Ruling (CPU turns):** when the side to move is a CPU, the turn passes
+on its own once that side's action is finished — a move, a fight, a
+jail rescue, a ladder climb, or an extension action. The human player
+is not asked to confirm or end the CPU's turn. A human side still
+chooses when a quiet turn ends.
+
 ### 3.1 Movement modifiers
 
 | Character | Modifier |

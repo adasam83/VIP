@@ -30,6 +30,13 @@
     return null;
   }
 
+  // A human still chooses when a quiet turn ends. A CPU turn passes on its
+  // own once that side's action is finished — the other player is not asked.
+  function requiresHumanTurnEnd(state) {
+    if (!state || !state.turn) return true;
+    return !(state.cpuTeams && state.cpuTeams.includes(state.turn));
+  }
+
   function nextTeam(state, team) {
     const order = mapOf(state).turnOrder;
     const eliminated = state.eliminated || [];
@@ -1249,7 +1256,7 @@
   global.VIPEngine = {
     COLS, ROWS, RIVER_ROW, SOUTH, NORTH, WEST, EAST, TYPES,
     JAILS, SNEAKER_AREAS, NEIGHBOR_ORDER,
-    mapById, mapOf, otherTeam, nextTeam, inBounds, inBoard, territoryOf,
+    mapById, mapOf, otherTeam, nextTeam, requiresHumanTurnEnd, inBounds, inBoard, territoryOf,
     jailAt, jailFor, jailOwnedBy, sneakerAreaAt, sneakerAllowed,
     movementModifier, attackModifier, computeAllowance,
     createInitialState, createMatch, cpuTeamsFor, makeSquad,

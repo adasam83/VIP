@@ -1611,3 +1611,45 @@ test('killing an item finder ends only that finder\'s horn, trench, and shield',
   assert.equal(sent.result, 'jail');
   assert.equal(jailed.trenches.length, 1);
 });
+
+test('CPU turns pass to the next player without a human confirmation', () => {
+  const classicBot = E.createMatch('classic', 'bot');
+  classicBot.phase = 'playing';
+  classicBot.turn = 'north';
+  assert.equal(E.requiresHumanTurnEnd(classicBot), false);
+  classicBot.turn = E.nextTeam(classicBot, classicBot.turn);
+  assert.equal(classicBot.turn, 'south');
+  assert.equal(E.requiresHumanTurnEnd(classicBot), true);
+
+  const classicHuman = E.createMatch('classic', 'human');
+  classicHuman.phase = 'playing';
+  classicHuman.turn = 'south';
+  assert.equal(E.requiresHumanTurnEnd(classicHuman), true);
+  classicHuman.turn = 'north';
+  assert.equal(E.requiresHumanTurnEnd(classicHuman), true);
+
+  const fourHuman = E.createMatch('four', 'human');
+  fourHuman.phase = 'playing';
+  ['west', 'east'].forEach(team => {
+    fourHuman.turn = team;
+    assert.equal(E.requiresHumanTurnEnd(fourHuman), false, team);
+  });
+  ['south', 'north'].forEach(team => {
+    fourHuman.turn = team;
+    assert.equal(E.requiresHumanTurnEnd(fourHuman), true, team);
+  });
+
+  const fourBot = E.createMatch('four', 'bot');
+  fourBot.phase = 'playing';
+  const seen = [];
+  let team = 'east';
+  while (team !== 'south') {
+    fourBot.turn = team;
+    assert.equal(E.requiresHumanTurnEnd(fourBot), false, team);
+    seen.push(team);
+    team = E.nextTeam(fourBot, team);
+  }
+  fourBot.turn = team;
+  assert.equal(E.requiresHumanTurnEnd(fourBot), true);
+  assert.deepEqual(seen.concat(team), ['east', 'north', 'west', 'south']);
+});
