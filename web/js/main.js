@@ -646,6 +646,7 @@
     tokenEls.clear();
     dom.logPanel.innerHTML = '';
     state = E.createMatch(mapId, gameMode);
+    if (Bot.resetMemory) Bot.resetMemory();
     dom.voteStage.classList.add('hidden');
     dom.sidePanel.classList.remove('hidden');
     dom.boardWrap.classList.remove('hidden');
@@ -1334,6 +1335,7 @@
       return;
     }
     const reachable = showReachable(piece, allowance);
+    Bot.noteVisited(piece);
     const dest = Bot.chooseDestination(state, piece, reachable, team);
     if (!dest) {
       clearSquareHighlights();
@@ -1346,6 +1348,7 @@
     await delay(Math.min(botDelay, 300));
     clearSquareHighlights();
     await finishMove(piece, dest);
+    if (piece.location === 'board' && piece.col != null) Bot.noteVisited(piece);
   }
 
   async function startForcedFight() {
@@ -1455,6 +1458,7 @@
 
   function resetGame() {
     history = [];
+    if (Bot.resetMemory) Bot.resetMemory();
     animatingRemoval.clear();
     tokenEls.forEach(el => el.remove());
     tokenEls.clear();

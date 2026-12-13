@@ -931,12 +931,31 @@
     return { mapId, decidedBy: 'random', votes: [vote1, vote2] };
   }
 
+  // Last map the CPU voted for. A fresh page starts with no memory, then each
+  // vote is a uniform draw across every map that is not the previous vote.
+  let lastCpuMapVote = null;
+
   function cpuMapVote(random01) {
     const maps = Maps.ORDER;
-    const r = typeof random01 === 'number' ? random01 : 0;
-    const i = Math.min(maps.length - 1, Math.floor(r * maps.length));
-    return maps[i].id;
+    const n = maps.length;
+    const r1 = typeof random01 === 'number' ? random01 : Math.random();
+    let i = Math.floor(r1 * n);
+    if (i < 0) i = 0;
+    if (i >= n) i = n - 1;
+    if (n > 1 && maps[i].id === lastCpuMapVote) {
+      // A passed-in roll stays deterministic: shift it, then bump if it collides.
+      const r2 = typeof random01 === 'number' ? (r1 + 0.37) % 1 : Math.random();
+      let j = Math.floor(r2 * n);
+      if (j < 0) j = 0;
+      if (j >= n) j = n - 1;
+      if (maps[j].id === lastCpuMapVote) j = (i + 1) % n;
+      i = j;
+    }
+    lastCpuMapVote = maps[i].id;
+    return lastCpuMapVote;
   }
+
+  function resetCpuMapVote() { lastCpuMapVote = null; }
 
   function enemyFlags(state, team) {
     const map = mapOf(state);
@@ -970,7 +989,7 @@
     isLegalPlacementSquare, performRescue, sendToJailOrReserve,
     promoteReserveIfWaiting, isSetupSquareLegal, legalSetupSquares, homeSquares,
     squareKind, wallsAround, wallBetween, isLava, isVolcano, isBridge, onCombatLine,
-    resolveMapVote, cpuMapVote, enemyFlags, linkAt, canUseLink,
+    resolveMapVote, cpuMapVote, resetCpuMapVote, enemyFlags, linkAt, canUseLink,
     MAP_IDS: Maps.ORDER.map(m => m.id),
     MAPS: Maps.ORDER,
   };

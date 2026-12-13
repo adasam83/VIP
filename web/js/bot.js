@@ -1,5 +1,7 @@
 // VIP bot AI — pure decision logic, no DOM access.
-// Consumes VIPEngine and game state; never mutates state.
+// Consumes VIPEngine and game state. Decision functions do not mutate the
+// board; noteVisited / resetMemory are the only writers, and they only touch
+// per-piece visit trails plus this module's recent-mover list.
 // Exposed as window.VIPBot.
 
 (function (global) {
@@ -7,7 +9,28 @@
 
   const E = global.VIPEngine;
 
+  const STAY_FLOOR = 3;
+  const OBVIOUS_FLOOR = 72;
+  const OBVIOUS_GAP = 16;
+  const VARIETY_BAND = 7;
+  const NOISE = 1.5;
+  const TRAIL_LIMIT = 6;
+  const RECENT_MOVERS = 8;
+
+  const recentMovers = [];
+  const graphCache = new Map();
+
   function rand(spread) { return Math.random() * spread; }
+
+  function keyOf(n) {
+    return (n.level || 'over') + ':' + n.col + ',' + n.row;
+  }
+
+  function samePos(a, b) {
+    return !!(a && b && a.col === b.col && a.row === b.row && (a.level || 'over') === (b.level || 'over'));
+  }
+
+  function has(set, col, row) { return !!(set && set.has(col + ',' + row)); }
 
   function boardPieces(state, team) {
     return state.pieces.filter(p => p.team === team && p.location === 'board');
@@ -27,31 +50,416 @@
     return enemiesOf(state, team).filter(p => p.type === 'vip');
   }
 
-  function manhattan(a, b) {
-    return Math.abs(a.col - b.col) + Math.abs(a.row - b.row);
+  function activeCount(state, team) { return boardPieces(state, team).length; }
+  function isRunningLow(state, team) { return activeCount(state, team) <= 2; }
+
+  function noteVisited(piece) {
+    if (!piece || piece.col == null || piece.row == null) return;
+    const lv = piece.level || 'over';
+    if (!piece.trail) piece.trail = [];
+    const last = piece.trail[piece.trail.length - 1];
+    if (last && last.col === piece.col && last.row === piece.row && (last.level || 'over') === lv) return;
+    piece.trail.push({ col: piece.col, row: piece.row, level: lv });
+    if (piece.trail.length > TRAIL_LIMIT) piece.trail.splice(0, piece.trail.length - TRAIL_LIMIT);
   }
 
-  // Distance that understands ladders between levels. Same-level squares
-  // stay orthogonal. A different level is routed through the nearest ladder.
-  function dist(state, a, b) {
-    if (!a || !b || a.col == null || b.col == null) return Infinity;
-    const la = a.level || 'over';
-    const lb = b.level || 'over';
-    if (la === lb) return manhattan(a, b);
-    const ladders = E.mapOf(state).ladders || [];
-    if (!ladders.length) return manhattan(a, b) + 24;
-    let best = Infinity;
-    for (const [c, r] of ladders) {
-      const via = Math.abs(a.col - c) + Math.abs(a.row - r) + Math.abs(b.col - c) + Math.abs(b.row - r) + 1;
-      if (via < best) best = via;
+  function resetMemory(state) {
+    recentMovers.length = 0;
+    if (state && state.pieces) state.pieces.forEach(p => { p.trail = []; });
+  }
+
+  function rememberMover(id) {
+    recentMovers.push(id);
+    if (recentMovers.length > RECENT_MOVERS) recentMovers.shift();
+  }
+
+  function movesAgo(id) {
+    for (let i = recentMovers.length - 1; i >= 0; i--) {
+      if (recentMovers[i] === id) return recentMovers.length - 1 - i;
+    }
+    return Infinity;
+  }
+
+  // Squares a piece of this type is allowed to stand on. Lava is excluded so
+  // approach paths route over the bridge (or around) instead of through a trap.
+  function canStand(state, piece, col, row, level) {
+    const map = E.mapOf(state);
+    const lv = level || 'over';
+    if (!E.inBoard(map, col, row)) return false;
+    if (has(map.solidRiver, col, row) || has(map.hopRiver, col, row) || has(map.centerBlock, col, row)) return false;
+    if (has(map.lava, col, row)) return false;
+    if (E.jailAt(state, col, row, lv)) return false;
+    if (map.flags && map.flags[piece.team] && map.flags[piece.team][0] === col && map.flags[piece.team][1] === row) return false;
+    if (piece.type === 'vip' && map.flagBan && map.flagBan[piece.team]
+      && map.flagBan[piece.team].some(sq => sq[0] === col && sq[1] === row)) return false;
+    const vipArea = (map.vipAreas || []).find(a => a.squares.some(sq => sq[0] === col && sq[1] === row));
+    if (vipArea && !(piece.type === 'vip' && piece.team === vipArea.owner)) return false;
+    const area = E.sneakerAreaAt(state, col, row, lv);
+    if (area && !E.sneakerAllowed(area, piece.team, piece.type)) return false;
+    return true;
+  }
+
+  // One legal planning step: walls, free river / center hops, portals, ladders.
+  // Occupied squares are NOT blocking — this is a distance heuristic, not a move.
+  function planStep(state, piece, from, dc, dr) {
+    const map = E.mapOf(state);
+    const level = from.level || 'over';
+    let nc = from.col + dc;
+    let nr = from.row + dr;
+    if (E.wallBetween(map, from.col, from.row, nc, nr)) return null;
+    const hop = (c, r) => has(map.hopRiver, c, r) || has(map.centerBlock, c, r);
+    if (!E.inBoard(map, nc, nr) && !hop(nc, nr)) return null;
+    if (hop(nc, nr)) {
+      let guard = 0;
+      while (hop(nc, nr) && guard++ < 8) { nc += dc; nr += dr; }
+    }
+    if (!E.inBoard(map, nc, nr)) return null;
+    if (hop(nc, nr) || has(map.solidRiver, nc, nr) || has(map.lava, nc, nr)) return null;
+    if (!canStand(state, piece, nc, nr, level)) return null;
+
+    const link = E.linkAt(map, nc, nr, level);
+    if (link && E.canUseLink(piece, link)) {
+      const dest = link.dest;
+      if (!canStand(state, piece, dest.col, dest.row, dest.level || level)) return null;
+      return { col: dest.col, row: dest.row, level: dest.level || level };
+    }
+    return { col: nc, row: nr, level };
+  }
+
+  function reverseGraph(state, piece) {
+    const map = E.mapOf(state);
+    const cacheKey = map.id + '|' + piece.team + '|' + piece.type;
+    const cached = graphCache.get(cacheKey);
+    if (cached) return cached;
+    const preds = new Map();
+    const levels = map.levels && map.levels.length ? map.levels : ['over'];
+    for (let li = 0; li < levels.length; li++) {
+      const level = levels[li];
+      for (let row = 1; row <= map.rows; row++) {
+        for (let col = 1; col <= map.cols; col++) {
+          if (!canStand(state, piece, col, row, level)) continue;
+          const from = { col, row, level };
+          for (let n = 0; n < E.NEIGHBOR_ORDER.length; n++) {
+            const dc = E.NEIGHBOR_ORDER[n][0];
+            const dr = E.NEIGHBOR_ORDER[n][1];
+            const nxt = planStep(state, piece, from, dc, dr);
+            if (!nxt) continue;
+            const k = keyOf(nxt);
+            let list = preds.get(k);
+            if (!list) { list = []; preds.set(k, list); }
+            list.push(from);
+          }
+        }
+      }
+    }
+    graphCache.set(cacheKey, preds);
+    return preds;
+  }
+
+  // Shortest forward-step distance from `from` to `to` for this piece type.
+  function pathDistance(state, piece, from, to) {
+    if (!from || !to || from.col == null || to.col == null) return Infinity;
+    const field = distToGoals(state, piece, [to]);
+    const d = field.get(keyOf(from));
+    return d == null ? Infinity : d;
+  }
+
+  function distToGoals(state, piece, goals) {
+    const dist = new Map();
+    if (!goals || !goals.length) return dist;
+    const preds = reverseGraph(state, piece);
+    const queue = [];
+    for (let i = 0; i < goals.length; i++) {
+      const g = goals[i];
+      if (!g || g.col == null) continue;
+      const node = { col: g.col, row: g.row, level: g.level || 'over' };
+      const k = keyOf(node);
+      if (dist.has(k)) continue;
+      dist.set(k, 0);
+      queue.push(node);
+    }
+    while (queue.length) {
+      const node = queue.shift();
+      const d0 = dist.get(keyOf(node));
+      const prevs = preds.get(keyOf(node));
+      if (!prevs) continue;
+      for (let i = 0; i < prevs.length; i++) {
+        const p = prevs[i];
+        const k = keyOf(p);
+        if (dist.has(k)) continue;
+        dist.set(k, d0 + 1);
+        queue.push(p);
+      }
+    }
+    return dist;
+  }
+
+  function lookup(field, sq) {
+    if (!field || !sq || sq.col == null) return Infinity;
+    const d = field.get(keyOf(sq));
+    return d == null ? Infinity : d;
+  }
+
+  function approach(field, from, to) {
+    const a = lookup(field, from);
+    const b = lookup(field, to);
+    if (a === Infinity && b === Infinity) return 0;
+    if (a === Infinity) return 6;
+    if (b === Infinity) return -6;
+    return a - b;
+  }
+
+  function wingDepth(map, team, sq) {
+    if (!map || map.id !== 'four' || !sq) return 0;
+    if (team === E.NORTH) return Math.max(0, 9 - sq.row);
+    if (team === E.SOUTH) return Math.max(0, sq.row - 8);
+    if (team === E.WEST) return Math.max(0, 9 - sq.col);
+    if (team === E.EAST) return Math.max(0, sq.col - 8);
+    return 0;
+  }
+
+  function inCentral(map, sq) {
+    return map.id === 'four' && sq.col >= 5 && sq.col <= 12 && sq.row >= 5 && sq.row <= 12;
+  }
+
+  function onHome(map, team, sq) {
+    return E.homeSquares(map, team).some(s => s.col === sq.col && s.row === sq.row);
+  }
+
+  function flagGoals(state, team) {
+    const map = E.mapOf(state);
+    if (!map.flags) return [];
+    const goals = [];
+    map.teams.forEach(t => {
+      if (t === team || !map.flags[t]) return;
+      const fc = map.flags[t][0];
+      const fr = map.flags[t][1];
+      for (let dc = -1; dc <= 1; dc++) {
+        for (let dr = -1; dr <= 1; dr++) goals.push({ col: fc + dc, row: fr + dr, level: 'over' });
+      }
+    });
+    return goals;
+  }
+
+  function areaGoals(state, team) {
+    const goals = [];
+    E.mapOf(state).sneakerAreas.forEach(a => {
+      if (!E.sneakerAllowed(a, team, 'sneaker')) return;
+      const lv = a.level || 'over';
+      a.squares.forEach(sq => goals.push({ col: sq[0], row: sq[1], level: lv }));
+    });
+    return goals;
+  }
+
+  function rescueGoals(state, team) {
+    const map = E.mapOf(state);
+    const goals = [];
+    map.jails.forEach(j => {
+      const held = state.pieces.some(p => p.location === 'jail' && p.jailId === j.id && p.team === team);
+      if (!held) return;
+      const lv = j.level || 'over';
+      j.squares.forEach(([jc, jr]) => {
+        E.NEIGHBOR_ORDER.forEach(([dc, dr]) => {
+          const col = jc + dc;
+          const row = jr + dr;
+          if (E.wallBetween(map, col, row, jc, jr)) return;
+          goals.push({ col, row, level: lv });
+        });
+      });
+    });
+    return goals;
+  }
+
+  function buildFields(state, piece) {
+    const team = piece.team;
+    const vips = enemyVips(state, team);
+    const enemies = enemiesOf(state, team);
+    return {
+      vipDist: distToGoals(state, piece, vips),
+      enemyDist: distToGoals(state, piece, enemies),
+      flagDist: distToGoals(state, piece, flagGoals(state, team)),
+      areaDist: distToGoals(state, piece, areaGoals(state, team)),
+      rescueDist: distToGoals(state, piece, rescueGoals(state, team)),
+      flags: E.enemyFlags(state, team),
+      areas: E.mapOf(state).sneakerAreas.filter(a => E.sneakerAllowed(a, team, 'sneaker')),
+    };
+  }
+
+  function loopPenalty(piece, col, row, level) {
+    const trail = piece.trail || [];
+    if (!trail.length) return 0;
+    const lv = level || 'over';
+    const here = t => t && t.col === col && t.row === row && (t.level || 'over') === lv;
+    let prior = trail;
+    const last = trail[trail.length - 1];
+    if (last && last.col === piece.col && last.row === piece.row && (last.level || 'over') === (piece.level || 'over')) {
+      prior = trail.slice(0, -1);
+    }
+    if (!prior.length) return 0;
+    let pen = 0;
+    if (here(prior[prior.length - 1])) pen += 36;
+    const hits = prior.slice(-5).filter(here).length;
+    if (hits) pen += 14 * hits;
+    if (prior.length >= 3) {
+      const a = prior[prior.length - 1];
+      const b = prior[prior.length - 2];
+      const c = prior[prior.length - 3];
+      if (samePos(a, c) && !samePos(a, b) && here(b)) pen += 18;
+    }
+    return pen;
+  }
+
+  function fightValue(piece, enemies, state, viewer) {
+    if (!enemies.length) return 0;
+    const vip = enemies.some(e => e.type === 'vip');
+    const doctor = enemies.some(e => e.type === 'doctor');
+    const sneaker = enemies.some(e => e.type === 'sneaker');
+    if (piece.type === 'vip') {
+      if (enemies.length > 1) return -60;
+      if (vip) {
+        const mine = E.attackModifier(viewer, state);
+        const theirs = E.attackModifier(enemies[0], state);
+        return mine > theirs ? 16 : -24;
+      }
+      if (enemies[0].type === 'doctor') return -10;
+      return -48;
+    }
+    let s = 24;
+    if (vip) s = 90;
+    else if (doctor) s = 44;
+    else if (sneaker) s = 32;
+    if (piece.type === 'doctor') {
+      if (vip) s = 30;
+      else if (doctor) s = 18;
+      else s = -10;
+    }
+    if (enemies.length >= 2) s -= 9 * (enemies.length - 1);
+    if (enemies.length >= 4) s -= 12;
+    return s;
+  }
+
+  function enemiesAt(state, piece, sq) {
+    const viewer = {
+      type: piece.type, team: piece.team, col: sq.col, row: sq.row,
+      level: sq.level || piece.level || 'over', location: 'board',
+    };
+    if (sq.assault) {
+      const foe = state.pieces.find(p => p.id === sq.assault.enemyId);
+      return { list: foe ? [foe] : [], viewer };
+    }
+    return {
+      list: E.adjacentEnemies(state, sq.col, sq.row, piece.team, viewer.level, viewer),
+      viewer,
+    };
+  }
+
+  function scoreDestination(state, piece, sq, team, fields, low) {
+    const map = E.mapOf(state);
+    const here = { col: sq.col, row: sq.row, level: sq.level || piece.level || 'over' };
+    const from = { col: piece.col, row: piece.row, level: piece.level || 'over' };
+    let score = 0;
+
+    if (sq.lava || E.isLava(map, sq.col, sq.row)) score -= piece.type === 'vip' ? 900 : 450;
+    if (piece.type === 'vip' && (sq.volcano || sq.hazard)) score -= 80 * Math.max(1, sq.hazard || (sq.volcano ? 1 : 0));
+    else if (sq.hazard) score -= 8 * sq.hazard;
+
+    const packed = enemiesAt(state, piece, sq);
+    const enemies = packed.list;
+    const viewer = packed.viewer;
+    const attack = fightValue(piece, enemies, state, viewer);
+
+    if (enemies.length) {
+      score += attack;
+    } else if (piece.type === 'vip') {
+      if (low) score += approach(fields.vipDist, from, here) * 3.2;
+      else score -= (sq.cost || 0) * 0.7;
+      score += approach(fields.enemyDist, here, from) * 1.4;
+    } else {
+      score += approach(fields.vipDist, from, here) * 5.5;
+      score += approach(fields.enemyDist, from, here) * 2.4;
+      if (map.id === 'four') {
+        const fromD = wingDepth(map, team, piece);
+        const toD = wingDepth(map, team, here);
+        score += (fromD - toD) * 6;
+        if (inCentral(map, here) && !inCentral(map, piece)) score += 10;
+        if (toD >= 5) score -= 7;
+      }
+      if (onHome(map, team, here)) score -= 12;
+      const terr = E.territoryOf(state, sq.col, sq.row);
+      if (terr && terr !== team) score += 8;
+      else if (!terr) score += 3;
+
+      if (piece.type === 'sneaker' && fields.areas.length && !E.isProtectedSneaker(state, piece)) {
+        const inside = fields.areas.some(a =>
+          (a.level || 'over') === here.level && a.squares.some(s => s[0] === sq.col && s[1] === sq.row));
+        if (inside) score += 18;
+        else score += approach(fields.areaDist, from, here) * 2;
+        if (map.ladders && (piece.level || 'over') === 'over' && here.level === 'under') score += 8;
+      }
+      if (piece.type === 'doctor' && lookup(fields.rescueDist, from) !== Infinity) {
+        score += approach(fields.rescueDist, from, here) * 4;
+        if (lookup(fields.rescueDist, here) === 0) score += 30;
+      }
+    }
+
+    if (fields.flags.length) {
+      const fd = lookup(fields.flagDist, here);
+      if (fd === 0) score += piece.type === 'vip' ? 80 : 110;
+      else if (piece.type !== 'vip' || low) score += approach(fields.flagDist, from, here) * 4.5;
+    }
+
+    let pen = loopPenalty(piece, sq.col, sq.row, here.level);
+    if (attack >= 70 || lookup(fields.flagDist, here) === 0) pen = 0;
+    else if (attack >= 24) pen = Math.min(pen, 10);
+    else if (piece.type === 'doctor' && lookup(fields.rescueDist, here) === 0) pen = Math.min(pen, 8);
+    score -= pen;
+    score -= (sq.cost || 0) * 0.04;
+    return score;
+  }
+
+  function pickBest(scored, opts) {
+    const floor = opts.floor == null ? OBVIOUS_FLOOR : opts.floor;
+    const gap = opts.gap == null ? OBVIOUS_GAP : opts.gap;
+    const band = opts.band == null ? VARIETY_BAND : opts.band;
+    const list = opts.allowNonPositive ? scored.slice() : scored.filter(s => s.score > 0);
+    if (!list.length) return null;
+    list.sort((a, b) => b.score - a.score);
+    const best = list[0];
+    const second = list[1];
+    if (!second || (best.score >= floor && best.score >= second.score + gap)) return best;
+    const noisy = list.map(s => ({ item: s.item, score: s.score, noisy: s.score + Math.random() * NOISE }));
+    noisy.sort((a, b) => b.noisy - a.noisy || b.score - a.score);
+    const top = noisy[0].noisy;
+    const pool = noisy.filter(s => s.noisy >= top - band);
+    if (pool.length === 1) return pool[0];
+    const base = pool[pool.length - 1].noisy - 0.05;
+    let total = 0;
+    const weights = pool.map(s => {
+      const w = Math.max(0.05, s.noisy - base);
+      const ww = w * w;
+      total += ww;
+      return ww;
+    });
+    let r = Math.random() * total;
+    for (let i = 0; i < pool.length; i++) {
+      r -= weights[i];
+      if (r <= 0) return pool[i];
+    }
+    return pool[0];
+  }
+
+  function planAllowance(piece) {
+    return Math.max(1, 4 + E.movementModifier(piece.type, piece));
+  }
+
+  function bestDestinationScore(state, piece, team, fields, low) {
+    const reach = E.computeReachableSquares(state, piece, planAllowance(piece));
+    let best = -Infinity;
+    for (let i = 0; i < reach.length; i++) {
+      const s = scoreDestination(state, piece, reach[i], team, fields, low);
+      if (s > best) best = s;
     }
     return best;
-  }
-
-  function nearestEnemyDist(state, from, team) {
-    const enemies = enemiesOf(state, team);
-    if (!enemies.length) return Infinity;
-    return Math.min(...enemies.map(e => dist(state, from, e)));
   }
 
   function eligibleAreas(state, team) {
@@ -67,20 +475,10 @@
     }));
   }
 
-  function distToArea(from, area) { return distToSquares(from, area.squares); }
-
   function distToAnyArea(from, areas) {
     if (!areas.length) return Infinity;
-    return Math.min(...areas.map(a => distToArea(from, a)));
+    return Math.min(...areas.map(a => distToSquares(from, a.squares)));
   }
-
-  function ourJails(state, team) {
-    return E.mapOf(state).jails.filter(j =>
-      state.pieces.some(p => p.location === 'jail' && p.jailId === j.id && p.team === team));
-  }
-
-  function activeCount(state, team) { return boardPieces(state, team).length; }
-  function isRunningLow(state, team) { return activeCount(state, team) <= 2; }
 
   function chooseSetupPlacement(state, team) {
     const used = new Set();
@@ -115,134 +513,50 @@
   function choosePieceToMove(state, team) {
     const pieces = boardPieces(state, team);
     if (!pieces.length) return null;
-    const vips = enemyVips(state, team);
-    const doctors = enemiesOf(state, team).filter(p => p.type === 'doctor');
-    const jails = ourJails(state, team);
     const low = isRunningLow(state, team);
-    const ownVip = findOnBoard(state, team, 'vip');
-    const areas = eligibleAreas(state, team);
-    const map = E.mapOf(state);
-
-    let best = null, bestScore = -Infinity;
-    for (const p of pieces) {
-      let score = rand(3);
-      doctors.forEach(doc => {
-        if (p.type === 'doctor') return;
-        const d = dist(state, p, doc);
-        if (d <= 8) score += (9 - d) * 3;
-      });
-      vips.forEach(vip => {
-        if (p.type === 'vip') return;
-        const d = dist(state, p, vip);
-        if (d <= 8) score += (9 - d) * 4;
-      });
-      const nd = nearestEnemyDist(state, p, team);
-      if (nd <= 8) score += Math.max(0, 6 - nd) * 0.6;
-
-      if (p.type === 'sneaker' && !E.isProtectedSneaker(state, p) && areas.length) {
-        score += Math.max(0, 12 - distToAnyArea(p, areas)) * 2;
-        if (map.ladders && (p.level || 'over') === 'over') score += 4;
+    const cache = new Map();
+    const scored = pieces.map(p => {
+      let fields = cache.get(p.type);
+      if (!fields) {
+        fields = buildFields(state, p);
+        cache.set(p.type, fields);
       }
-      if (p.type === 'doctor' && jails.length) {
-        score += Math.max(0, 12 - Math.min(...jails.map(j => distToSquares(p, j.squares)))) * 2.5;
+      let score = bestDestinationScore(state, p, team, fields, low);
+      if (score === -Infinity) score = -20;
+      if (score < OBVIOUS_FLOOR) {
+        const ago = movesAgo(p.id);
+        if (ago === 0) score -= 7;
+        else if (ago === 1) score -= 3;
       }
-      if (p.type === 'vip') score += low ? 5 : -4;
-      else if (ownVip && p.type === 'normal') score += Math.max(0, 4 - dist(state, p, ownVip)) * 0.4;
-
-      if (map.flags && p.type !== 'vip') {
-        E.enemyFlags(state, team).forEach(f => {
-          const d = Math.max(Math.abs(p.col - f.col), Math.abs(p.row - f.row));
-          score += Math.max(0, 10 - d) * 1.4;
-        });
-      }
-      score += rand(2);
-      if (score > bestScore) { bestScore = score; best = p; }
-    }
-    return best;
+      return { item: p, score };
+    });
+    const picked = pickBest(scored, { floor: OBVIOUS_FLOOR, gap: OBVIOUS_GAP, band: 8, allowNonPositive: true });
+    const piece = picked ? picked.item : pieces[0];
+    rememberMover(piece.id);
+    return piece;
   }
 
   function chooseDestination(state, piece, reachable, team) {
-    if (!reachable || !reachable.length) return null;
+    if (!piece || !reachable || !reachable.length) return null;
     const low = isRunningLow(state, team);
-    const ownVip = findOnBoard(state, team, 'vip');
-    const jails = ourJails(state, team);
-    const areas = piece.type === 'sneaker' ? eligibleAreas(state, team) : [];
-    const map = E.mapOf(state);
-    const flags = E.enemyFlags(state, team);
-
-    let best = null, bestScore = -Infinity;
-    const stay = 3 + rand(2);
-
-    for (const sq of reachable) {
-      let score = rand(2) - sq.cost * 0.15 - (sq.hazard || 0) * 18;
-      if (sq.lava || E.isLava(map, sq.col, sq.row)) score -= 500;
-      const here = { col: sq.col, row: sq.row, level: sq.level || piece.level || 'over' };
-      const viewer = {
-        type: piece.type, team, col: sq.col, row: sq.row,
-        level: here.level, location: 'board',
-      };
-      const enemies = sq.assault
-        ? [{ type: 'normal', team: 'x' }]
-        : E.adjacentEnemies(state, sq.col, sq.row, team, here.level, viewer);
-
-      if (enemies.length > 0 || sq.assault) {
-        const real = sq.assault ? [] : enemies;
-        const hasVip = real.some(e => e.type === 'vip');
-        const hasDoctor = real.some(e => e.type === 'doctor');
-        if (hasVip && piece.type !== 'vip') score += 50;
-        else if (hasDoctor && piece.type !== 'doctor') score += 30;
-        else score += 8;
-        if (piece.type === 'doctor') score -= 25;
-        if (piece.type === 'vip') score -= (low ? 2 : 40);
-        if (sq.assault && (piece.type === 'vip' || piece.type === 'doctor')) score += 10;
-      } else {
-        if (piece.type === 'sneaker' && areas.length) {
-          const inside = areas.some(a => a.squares.some(([c, r]) => c === sq.col && r === sq.row)
-            && (a.level || 'over') === here.level);
-          if (inside) score += 25;
-          else if (!E.isProtectedSneaker(state, piece)) score += Math.max(0, 12 - distToAnyArea(here, areas)) * 1.5;
-        }
-        if (map.ladders && piece.type === 'sneaker' && (piece.level || 'over') === 'over' && here.level === 'under') {
-          score += 18;
-        }
-        if (piece.type === 'doctor' && jails.length) {
-          const d = Math.min(...jails.map(j => distToSquares(here, j.squares)));
-          score += d === 1 ? 35 : Math.max(0, 12 - d) * 1.5;
-        }
-        if (piece.type === 'vip') {
-          const terr = E.territoryOf(state, sq.col, sq.row);
-          if (low) {
-            if (terr && terr !== team) score += 15;
-            const forward = team === E.SOUTH || team === E.WEST ? 1 : -1;
-            const progress = team === E.WEST || team === E.EAST
-              ? (sq.col - piece.col) * (team === E.EAST ? -1 : 1)
-              : (sq.row - piece.row) * forward;
-            // South (bottom, low row on 8×11) advances by increasing row.
-            const southish = team === E.SOUTH ? (sq.row - piece.row) : (team === E.NORTH ? (piece.row - sq.row) : progress);
-            score += Math.max(0, southish) * 2;
-          } else {
-            score -= sq.cost * 0.5;
-          }
-        } else if (ownVip && piece.type === 'normal') {
-          score += Math.max(0, 5 - dist(state, here, ownVip)) * 0.3;
-        }
-        if (piece.type !== 'vip' || low) {
-          const curD = nearestEnemyDist(state, piece, team);
-          if (curD !== Infinity) score += Math.max(0, curD - nearestEnemyDist(state, here, team)) * 1.2;
-        }
-      }
-
-      flags.forEach(f => {
-        const d = Math.max(Math.abs(sq.col - f.col), Math.abs(sq.row - f.row));
-        if (d <= 1) score += 70;
-        else score += Math.max(0, 9 - d) * 1.6;
-      });
-
-      if (score > bestScore) { bestScore = score; best = sq; }
+    const fields = buildFields(state, piece);
+    const scored = [];
+    for (let i = 0; i < reachable.length; i++) {
+      const sq = reachable[i];
+      scored.push({ item: sq, score: scoreDestination(state, piece, sq, team, fields, low) });
     }
-
-    if (!best || bestScore < stay) return null;
-    return { col: best.col, row: best.row, level: best.level || piece.level || 'over', assault: best.assault || null };
+    let bestRaw = -Infinity;
+    for (let i = 0; i < scored.length; i++) if (scored[i].score > bestRaw) bestRaw = scored[i].score;
+    if (!(bestRaw >= STAY_FLOOR)) return null;
+    const picked = pickBest(scored, { floor: OBVIOUS_FLOOR, gap: OBVIOUS_GAP, band: VARIETY_BAND, allowNonPositive: false });
+    if (!picked) return null;
+    const sq = picked.item;
+    return {
+      col: sq.col,
+      row: sq.row,
+      level: sq.level || piece.level || 'over',
+      assault: sq.assault || null,
+    };
   }
 
   function shouldAttemptRescue() { return true; }
@@ -257,17 +571,30 @@
     return best;
   }
 
+  function nearestEnemyDist(state, from, team, piece) {
+    const enemies = enemiesOf(state, team);
+    if (!enemies.length) return Infinity;
+    const walker = piece || { team, type: 'normal', level: from.level || 'over' };
+    let best = Infinity;
+    for (let i = 0; i < enemies.length; i++) {
+      const d = pathDistance(state, walker, from, enemies[i]);
+      if (d < best) best = d;
+    }
+    return best;
+  }
+
   function choosePlacement(state, team, legalSquares) {
     if (!legalSquares.length) return null;
     const map = E.mapOf(state);
     const home = E.homeSquares(map, team);
     const homeRow = home.length ? home[0].row : 1;
+    const probe = { team, type: 'normal', level: 'over' };
     let best = null, bestScore = -Infinity;
     for (const sq of legalSquares) {
-      if (E.isVolcano(map, sq.col, sq.row)) continue;
-      const d = nearestEnemyDist(state, sq, team);
+      if (E.isVolcano(map, sq.col, sq.row) || E.isLava(map, sq.col, sq.row)) continue;
+      const d = nearestEnemyDist(state, sq, team, probe);
       let score = (d === Infinity ? 10 : Math.min(d, 8)) + rand(2);
-      score -= Math.abs(sq.row - homeRow) * 0.3;
+      if (homeRow) score -= Math.abs(sq.row - homeRow) * 0.3;
       if (score > bestScore) { bestScore = score; best = sq; }
     }
     return best || legalSquares[0];
@@ -276,5 +603,6 @@
   global.VIPBot = {
     chooseSetupPlacement, choosePieceToMove, chooseDestination,
     shouldAttemptRescue, chooseRescueTarget, choosePlacement,
+    pathDistance, noteVisited, resetMemory,
   };
 })(window);
