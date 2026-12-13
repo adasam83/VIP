@@ -1192,6 +1192,7 @@
   function enterTurnState() {
     ui.selectedPieceId = null;
     ui.reachable = [];
+    ui.moveAllowance = null;
     ui.pendingRescue = null;
     clearSquareHighlights();
     hideAllActionButtons();
@@ -1444,6 +1445,7 @@
       setBusy(false);
       return;
     }
+    ui.moveAllowance = allowance;
     showReachable(piece, allowance);
     const mustLeave = X && X.mustLeaveTrench(state, piece);
     if (mustLeave) {
@@ -1490,7 +1492,7 @@
     dom.stayBtn.classList.add('hidden');
     ui.mode = 'resolving';
     const piece = getPiece(ui.selectedPieceId);
-    await finishMove(piece, hit);
+    await finishMove(piece, hit, ui.moveAllowance);
   }
 
   async function walkPath(piece, path) {
@@ -1501,15 +1503,9 @@
       piece.row = step.row;
       piece.level = step.level || piece.level || 'over';
       syncTokens();
-      if (step.transit) continue;
-      if (E.isLava(map, step.col, step.row)) {
-        const res = E.applyLava(state, piece);
-        log(describePiece(piece) + ' steps into lava and is ' + (res.outcome === 'vip-captured' ? 'lost' : 'sent to ' + res.outcome) + '.', true);
-        syncTokens();
-        if (state.phase === 'gameover') { showGameOver(); return 'over'; }
-        return 'removed';
-      }
-      if (E.isVolcano(map, step.col, step.row)) {
+      // One eruption roll covers every orange square in this move.
+      // hazardRoll is set only on the first orange step of the path.
+      if (step.hazardRoll && E.isVolcano(map, step.col, step.row)) {
         dom.turnHint.textContent = 'The ground shakes under ' + describePiece(piece) + '...';
         setModBadge(dom.dieMainSlot, 0);
         const die = await rollDieAnimated(dom.dieMain, 700);
@@ -1522,6 +1518,14 @@
           return 'removed';
         }
         log(describePiece(piece) + ' survives the volcano (rolled ' + die + ').');
+      }
+      if (step.transit) continue;
+      if (E.isLava(map, step.col, step.row)) {
+        const res = E.applyLava(state, piece);
+        log(describePiece(piece) + ' steps into lava and is ' + (res.outcome === 'vip-captured' ? 'lost' : 'sent to ' + res.outcome) + '.', true);
+        syncTokens();
+        if (state.phase === 'gameover') { showGameOver(); return 'over'; }
+        return 'removed';
       }
     }
     return 'arrived';
@@ -1539,8 +1543,9 @@
     }, 550);
   }
 
-  async function finishMove(piece, hit) {
-    const path = E.findPath(state, piece, hit.col, hit.row, hit.level || piece.level || 'over');
+  async function finishMove(piece, hit, allowance) {
+    const cap = typeof allowance === 'number' ? allowance : ui.moveAllowance;
+    const path = E.findPath(state, piece, hit.col, hit.row, hit.level || piece.level || 'over', cap);
     if (!path) {
       dom.turnHint.textContent = 'That square can no longer be reached.';
       dom.endTurnBtn.classList.remove('hidden');
@@ -1935,6 +1940,7 @@
       await requestEndTurn();
       return;
     }
+    ui.moveAllowance = allowance;
     const reachable = showReachable(piece, allowance);
     Bot.noteVisited(piece);
     let dest = Bot.chooseDestination(state, piece, reachable, team);
@@ -1949,7 +1955,7 @@
     dom.turnHint.textContent = 'CPU moves ' + describePiece(piece) + '.';
     await delay(Math.min(botDelay, 300));
     clearSquareHighlights();
-    await finishMove(piece, dest);
+    await finishMove(piece, dest, allowance);
     if (piece.location === 'board' && piece.col != null) Bot.noteVisited(piece);
   }
 
@@ -2040,6 +2046,7 @@
     state = history.pop();
     ui.selectedPieceId = null;
     ui.reachable = [];
+    ui.moveAllowance = null;
     ui.pendingRescue = null;
     ui.onPlacementPick = null;
     ui.onJailPick = null;

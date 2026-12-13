@@ -374,6 +374,110 @@ test('volcano eruption and middle-line combat', () => {
   assert.equal(mixedTie.winnerSide, 'defender');
 });
 
+function orangeSteps(path) {
+  return path.filter(s => !s.transit && (s.volcano || s.lava));
+}
+
+test('volcano 3-space move takes the orange-free route for player and CPU', () => {
+  // (4,2) → (5,4) is 3 steps. North-first search used to enter (4,3), which
+  // is orange, even though (5,2) → (5,3) → (5,4) is the same length and clean.
+  const state = E.createMatch('volcano', 'human');
+  const map = E.mapOf(state);
+  const piece = put(state, 'south-normal-3', 4, 2);
+  const allowance = 3;
+  const reach = E.computeReachableSquares(state, piece, allowance);
+  const spot = reach.find(s => s.col === 5 && s.row === 4);
+  assert.ok(spot);
+  assert.equal(spot.hazard, 0);
+  assert.equal(spot.volcano, false);
+
+  const playerPath = E.findPath(state, piece, 5, 4, 'over', allowance);
+  assert.equal(j(playerPath.map(s => [s.col, s.row])), j([[5, 2], [5, 3], [5, 4]]));
+  assert.equal(orangeSteps(playerPath).length, 0);
+  assert.equal(playerPath.some(s => s.col === 4 && s.row === 3), false);
+  assert.equal(E.orangeHazardRolls(playerPath), 0);
+  assert.equal(E.isVolcano(map, 4, 3), true);
+
+  // A longer clean route still beats a shorter orange route when both fit.
+  const detourState = E.createMatch('volcano', 'human');
+  const detour = put(detourState, 'south-normal-4', 4, 4);
+  const longClean = E.findPath(detourState, detour, 4, 2, 'over', 4);
+  assert.equal(orangeSteps(longClean).length, 0);
+  assert.equal(longClean.length, 4);
+  assert.equal(E.orangeHazardRolls(longClean), 0);
+  const mustTouch = E.findPath(detourState, detour, 4, 2, 'over', 2);
+  assert.equal(j(mustTouch.map(s => [s.col, s.row])), j([[4, 3], [4, 2]]));
+  assert.equal(mustTouch[0].volcano, true);
+  assert.equal(E.orangeHazardRolls(mustTouch), 1);
+
+  // CPU commits through the same reachability and path reconstruction.
+  const cpu = E.createMatch('volcano', 'bot');
+  assert.ok(cpu.cpuTeams.includes('north'));
+  const cpuPiece = put(cpu, 'north-normal-3', 4, 2);
+  const cpuReach = E.computeReachableSquares(cpu, cpuPiece, allowance);
+  for (const sq of cpuReach) {
+    const walked = E.findPath(cpu, cpuPiece, sq.col, sq.row, sq.level, allowance);
+    assert.ok(walked, sq.col + ',' + sq.row);
+    assert.equal(orangeSteps(walked).length, sq.hazard);
+    assert.equal(E.orangeHazardRolls(walked), sq.hazard > 0 ? 1 : 0);
+    assert.ok(walked.length <= allowance);
+  }
+  const cpuPath = E.findPath(cpu, cpuPiece, 5, 4, 'over', allowance);
+  assert.equal(orangeSteps(cpuPath).length, 0);
+  assert.equal(j(cpuPath.map(s => [s.col, s.row])), j([[5, 2], [5, 3], [5, 4]]));
+
+  const saved = Math.random;
+  Math.random = () => 0;
+  let picked;
+  try {
+    picked = Bot.chooseDestination(cpu, cpuPiece, cpuReach, 'north');
+  } finally {
+    Math.random = saved;
+  }
+  if (picked) {
+    const chosen = E.findPath(cpu, cpuPiece, picked.col, picked.row, picked.level, allowance);
+    const entry = cpuReach.find(s => s.col === picked.col && s.row === picked.row);
+    assert.equal(orangeSteps(chosen).length, entry.hazard);
+    if (entry.hazard === 0) assert.equal(E.orangeHazardRolls(chosen), 0);
+  }
+});
+
+test('volcano rolls once when one move crosses three orange squares', () => {
+  const state = E.createMatch('volcano', 'human');
+  const map = E.mapOf(state);
+  const piece = put(state, 'south-normal-3', 1, 8);
+  // Column 1: row 7, row 6, and row 5 are all orange. Row 4 is safe.
+  const path = E.findPath(state, piece, 1, 5, 'over', 3);
+  assert.equal(j(path.map(s => [s.col, s.row])), j([[1, 7], [1, 6], [1, 5]]));
+  assert.equal(path.filter(s => s.volcano).length, 3);
+  for (const step of path) assert.equal(E.isVolcano(map, step.col, step.row), true);
+  assert.equal(path.filter(s => s.hazardRoll).length, 1);
+  assert.equal(path[0].hazardRoll, true);
+  assert.equal(path[1].hazardRoll, false);
+  assert.equal(path[2].hazardRoll, false);
+  assert.equal(E.orangeHazardRolls(path), 1);
+});
+
+test('volcano rolls again on the next turn after stopping on orange', () => {
+  const state = E.createMatch('volcano', 'human');
+  const piece = put(state, 'south-normal-3', 1, 8);
+
+  const stop = E.findPath(state, piece, 1, 7, 'over', 1);
+  assert.equal(j(stop.map(s => [s.col, s.row])), j([[1, 7]]));
+  assert.equal(stop[0].volcano, true);
+  assert.equal(E.orangeHazardRolls(stop), 1);
+
+  piece.col = 1;
+  piece.row = 7;
+  // Next turn leaves that square and crosses two more orange squares.
+  const next = E.findPath(state, piece, 1, 5, 'over', 2);
+  assert.equal(j(next.map(s => [s.col, s.row])), j([[1, 6], [1, 5]]));
+  assert.equal(next.filter(s => s.volcano).length, 2);
+  assert.equal(next.filter(s => s.hazardRoll).length, 1);
+  assert.equal(E.orangeHazardRolls(next), 1);
+  assert.equal(E.orangeHazardRolls(stop) + E.orangeHazardRolls(next), 2);
+});
+
 test('portals, VIP sanctuaries, and public sneaker boxes', () => {
   const state = E.createMatch('portal', 'human');
   const map = E.mapOf(state);

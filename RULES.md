@@ -416,12 +416,22 @@ Sneaker areas, each a horizontal 2×1 beside the crossing:
 ### 6.5 Volcano
 
 There is no Classic river. Orange squares are walkable and hazardous.
-Stepping onto one rolls a die immediately:
+Stepping onto orange during a move rolls a die. **Ruling:** that die is
+rolled **once per move**, not once per orange square. Crossing two or
+three orange squares in the same move still rolls once; the result covers
+every orange square in that move. If the piece ends the turn on orange
+and a later turn steps onto orange again, that later turn rolls once
+more (one roll per turn that newly steps on orange).
+
+**Ruling:** when more than one path reaches the chosen square within the
+movement allowance, the piece takes a path that steps on the fewest
+orange squares. If any path inside the allowance steps on none, that
+orange-free path is used and the hazard die is not rolled.
 
 - **5 or 6:** the volcano erupts. The piece is **killed** (removed
   permanently, not jailed). If it is a VIP, that player loses.
-- **1–4:** the piece survives and the move continues, including further
-  orange squares, each of which is rolled separately.
+- **1–4:** the piece survives and the rest of the move continues. Further
+  orange squares in that same move are not rolled again.
 
 Orange squares:
 

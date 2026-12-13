@@ -362,6 +362,8 @@
     let score = 0;
 
     if (sq.lava || E.isLava(map, sq.col, sq.row)) score -= piece.type === 'vip' ? 900 : 450;
+    // hazard is the fewest orange squares on any path that fits the roll.
+    // A destination with a clean route scores as hazard 0.
     if (piece.type === 'vip' && (sq.volcano || sq.hazard)) score -= 80 * Math.max(1, sq.hazard || (sq.volcano ? 1 : 0));
     else if (sq.hazard) score -= 8 * sq.hazard;
 
