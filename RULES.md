@@ -490,13 +490,17 @@ Two full 8×11 boards are in play at once: **Overground** and
 **Underground**. Each has an ordinary river on row 6. All pieces start
 Overground, and setup happens only Overground.
 
-**Ladders** sit on both levels at `(6, 9)` and `(3, 3)`. Stepping onto a
-ladder moves the piece to the same square on the other level. The crossing
-costs one movement point, like any other step, and then the move can
-continue from the arrival square. A friend on the far ladder blocks the
-step. An enemy on the far ladder is fought the same way as an occupied
-portal (§6.6): win, and you finish the crossing; lose, and you are
-captured without switching level.
+**Ladders** sit on both levels at `(3, 9)`, `(6, 9)`, `(3, 3)`, and
+`(6, 3)`. Column 3 is the left-hand ladder and column 6 is its mirror on
+the right; each row has that pair, and Overground and Underground use the
+same four squares. Stepping onto a ladder moves the piece to the same
+square on the other level. The crossing costs one movement point, like any
+other step, and **ends that piece's movement for the turn immediately**.
+Leftover movement points are not used after the crossing. A friend on the
+far ladder blocks the step. An enemy on the far ladder is fought the same
+way as an occupied portal (§6.6): win, and you finish the crossing; lose,
+and you are captured without switching level. Finishing that crossing also
+ends the move.
 
 - While **Underground**, the Sneaker has no −1 movement modifier. It moves
   as a normal piece. Back Overground, the −1 returns. The modifier is the

@@ -277,15 +277,18 @@
   const underground = base8({
     id: 'underground',
     name: 'Underground',
-    blurb: 'Two boards, linked by ladders. Jails stay overground.',
+    blurb: 'Two boards, linked by ladders on both sides. Jails stay overground.',
     bullets: [
-      'Everyone starts overground. A ladder swaps levels.',
+      'Matching ladders sit on the left and the right of both levels.',
+      'Climbing a ladder ends the move, even if steps remain.',
       'Underground, the sneaker moves like a normal piece.',
       'A capture underground still goes to the captor’s overground jail.',
     ],
     levels: ['over', 'under'],
     levelNames: { over: 'Overground', under: 'Underground' },
-    ladders: [U(6, 3), U(3, 9)],
+    // User rows 3 and 9, columns 3 and 6. Engine squares: (3,9), (6,9), (3,3), (6,3).
+    // The same four squares exist on both levels and connect straight across.
+    ladders: [U(3, 3), U(6, 3), U(3, 9), U(6, 9)],
     jails: [
       { id: 'northJail', owner: 'north', level: 'over', squares: userRect(4, 5, 1, 1) },
       { id: 'southJail', owner: 'south', level: 'over', squares: userRect(4, 5, 11, 11) },

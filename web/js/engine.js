@@ -431,6 +431,8 @@
       if (getPieceAt(state, dest.col, dest.row, dest.level)) return null;
       return {
         col: dest.col, row: dest.row, level: dest.level, teleported: true,
+        // A ladder spends the step and ends the turn. A portal does not.
+        endsMove: link.kind === 'ladder',
         via: { col: nc, row: nr, level, transit: true },
       };
     }
@@ -459,9 +461,10 @@
           col: node.col, row: node.row, level: node.level, cost: node.cost,
           hazard: node.hazard, lava: node.lava || false, volcano: node.volcano || false,
           assault: node.assault || null,
+          endsMove: !!node.endsMove,
         };
         reachable.push(entry);
-        if (node.lava || node.assault || enemies.length > 0) continue;
+        if (node.lava || node.assault || node.endsMove || enemies.length > 0) continue;
       }
 
       for (const [dc, dr] of NEIGHBOR_ORDER) {
@@ -479,6 +482,7 @@
           col: landed.col, row: landed.row, level: landed.level,
           cost, hazard: node.hazard + (volcano ? 1 : 0),
           lava, volcano, assault: landed.assault || null,
+          endsMove: !!landed.endsMove,
           parent: node,
         });
       }
@@ -504,6 +508,7 @@
         const viewer = { type: piece.type, team: piece.team, col: node.col, row: node.row, level: node.level, location: 'board' };
         if (adjacentEnemies(state, node.col, node.row, piece.team, node.level, viewer).length > 0) continue;
         if (isLava(mapOf(state), node.col, node.row)) continue;
+        if (node.endsMove) continue;
       }
       for (const [dc, dr] of NEIGHBOR_ORDER) {
         const landed = stepFrom(state, piece, node, dc, dr);
@@ -526,6 +531,7 @@
           lava: isLava(map, landed.col, landed.row),
           volcano: isVolcano(map, landed.col, landed.row),
           assault: landed.assault || null,
+          endsMove: !!landed.endsMove,
           via: landed.via || null,
         });
       }

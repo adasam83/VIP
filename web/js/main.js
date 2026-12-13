@@ -1458,6 +1458,8 @@
   });
 
   function showReachable(piece, allowance) {
+    // Highlights are exactly the legal landings. A ladder arrival is included;
+    // squares past that crossing are not, so leftover steps are not offered.
     const reachable = E.computeReachableSquares(state, piece, allowance);
     ui.reachable = reachable;
     reachable.forEach(sq => {

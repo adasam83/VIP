@@ -142,7 +142,7 @@ try {
     },
     underground: async () => {
       assert.equal(await page.$$eval('.level-title', els => els.map(e => e.textContent).join(',')), 'Overground,Underground');
-      assert.equal(await page.$$eval('.square.ladder', els => els.length), 4);
+      assert.equal(await page.$$eval('.square.ladder', els => els.length), 8);
     },
     four: async () => {
       assert.equal(await page.$$eval('.square[data-col="1"][data-row="1"]', els => els.length), 0);
