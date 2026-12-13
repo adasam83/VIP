@@ -608,6 +608,58 @@
     });
   }
 
+  function cancelSlide(el) {
+    if (!el) return;
+    el._slideGen = (el._slideGen || 0) + 1;
+    if (el._onSlideEnd) {
+      el.removeEventListener('transitionend', el._onSlideEnd);
+      el._onSlideEnd = null;
+    }
+    el.classList.remove('sliding');
+    el.style.transform = '';
+  }
+
+  // Move the token to rect. left/top update immediately; the motion is a
+  // transform so the drop-shadow is not stretched into a trail.
+  function slideToken(el, rect, layer) {
+    // A level change reparents first, then slides inside the destination
+    // board. Carrying the old screen position across would fly over the gap.
+    if (layer && el.parentElement !== layer) {
+      cancelSlide(el);
+      el.style.transform = 'none';
+      layer.appendChild(el);
+    }
+    const visual = el.getBoundingClientRect();
+    cancelSlide(el);
+    el.style.transform = 'none';
+    if (rect.width) el.style.width = rect.width;
+    if (rect.height) el.style.height = rect.height;
+    el.style.left = rect.left;
+    el.style.top = rect.top;
+    const dest = el.getBoundingClientRect();
+    const dx = visual.left - dest.left;
+    const dy = visual.top - dest.top;
+    if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) {
+      el.style.transform = '';
+      return;
+    }
+    const gen = el._slideGen;
+    el.style.transform = 'translate(' + dx.toFixed(2) + 'px, ' + dy.toFixed(2) + 'px)';
+    el.getBoundingClientRect();
+    el.classList.add('sliding');
+    el.getBoundingClientRect();
+    el.style.transform = 'translate(0px, 0px)';
+    const onEnd = (ev) => {
+      if (ev.target !== el || ev.propertyName !== 'transform' || el._slideGen !== gen) return;
+      el.removeEventListener('transitionend', onEnd);
+      el._onSlideEnd = null;
+      el.classList.remove('sliding');
+      el.style.transform = '';
+    };
+    el._onSlideEnd = onEnd;
+    el.addEventListener('transitionend', onEnd);
+  }
+
   async function animateStep(piece, step) {
     const lv = step.level || piece.level || 'over';
     let el = tokenEls.get(piece.id);
@@ -616,12 +668,16 @@
       el = getOrCreateTokenEl(piece);
     }
     const layer = tokenLayers.get(lv);
-    if (layer && el.parentElement !== layer) layer.appendChild(el);
     const rect = squareRect(step.col, step.row);
-    el.style.width = rect.width;
-    el.style.height = rect.height;
-    el.style.left = rect.left;
-    el.style.top = rect.top;
+    if (!el.style.left || !el.style.top) {
+      if (layer && el.parentElement !== layer) layer.appendChild(el);
+      el.style.width = rect.width;
+      el.style.height = rect.height;
+      el.style.left = rect.left;
+      el.style.top = rect.top;
+    } else {
+      slideToken(el, rect, layer);
+    }
     await delay(step.transit ? 160 : 280);
   }
 
@@ -1636,6 +1692,7 @@
   function fadeToken(piece) {
     const el = tokenEls.get(piece.id);
     if (!el) return;
+    cancelSlide(el);
     animatingRemoval.add(piece.id);
     el.classList.add('dead-fade');
     setTimeout(() => {
@@ -1848,9 +1905,7 @@
     else if (outcome.loserOutcome === 'jail') {
       const rect = squareRect(loser.col, loser.row);
       const layer = tokenLayers.get(loser.level || 'over');
-      if (layer && el.parentElement !== layer) layer.appendChild(el);
-      el.style.left = rect.left;
-      el.style.top = rect.top;
+      slideToken(el, rect, layer);
     } else {
       fadeToken(loser);
       setTimeout(syncReservePanels, 550);
