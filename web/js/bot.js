@@ -507,7 +507,11 @@
     const vip = take('vip', sq => Math.abs(sq.col - midC) + Math.abs(sq.row - midR));
     const doctor = take('doctor', () => rand(1));
     const normals = [take('normal', () => rand(1)), take('normal', () => rand(1))];
-    return { sneaker, vip, doctor, normals };
+    const ext = state.pieces.find(p =>
+      p.team === team && p.location === 'unplaced' &&
+      p.type !== 'vip' && p.type !== 'doctor' && p.type !== 'sneaker' && p.type !== 'normal');
+    const extension = ext ? take(ext.type, () => rand(1)) : null;
+    return { sneaker, vip, doctor, normals, extension, extensionType: ext ? ext.type : null };
   }
 
   function choosePieceToMove(state, team) {
@@ -559,6 +563,34 @@
     };
   }
 
+  function chooseArcherShot(state, piece, targets) {
+    if (!E.canArcherFire(piece) || !targets || !targets.length) return null;
+    const X = global.VIPExtensions;
+    const open = targets.filter(t => t.enemy && !(X && X.isUnattackable(state, t.enemy)));
+    if (!open.length) return null;
+    return open.find(t => t.enemy.type === 'vip') || open[0];
+  }
+
+  function chooseItemUse(state, team, random01) {
+    const X = global.VIPExtensions;
+    if (!X) return null;
+    const finder = state.pieces.find(p =>
+      p.team === team && p.type === 'item-finder' &&
+      p.location !== 'dead' && p.location !== 'unplaced');
+    if (!finder || finder.itemUsed) return null;
+    const legal = X.legalItems(state, finder);
+    if (!legal.length) return null;
+    const r = typeof random01 === 'number' ? random01 : Math.random();
+    const itemId = legal[Math.min(legal.length - 1, Math.floor(r * legal.length))];
+    let targetId = null;
+    if (itemId === 'shield') {
+      const mates = state.pieces.filter(p => p.team === team && p.location !== 'dead');
+      const pick = mates[Math.min(mates.length - 1, Math.floor(r * mates.length))] || finder;
+      targetId = pick.id;
+    }
+    return { finderId: finder.id, itemId: itemId, targetId: targetId };
+  }
+
   function shouldAttemptRescue() { return true; }
 
   const RESCUE_PRIORITY = { doctor: 3, sneaker: 2, normal: 1 };
@@ -602,6 +634,7 @@
 
   global.VIPBot = {
     chooseSetupPlacement, choosePieceToMove, chooseDestination,
+    chooseArcherShot, chooseItemUse,
     shouldAttemptRescue, chooseRescueTarget, choosePlacement,
     pathDistance, noteVisited, resetMemory,
   };

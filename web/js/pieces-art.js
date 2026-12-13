@@ -142,7 +142,86 @@
     return base(inner, team);
   }
 
-  const BUILDERS = { vip: vipSVG, doctor: doctorSVG, sneaker: sneakerSVG, normal: normalSVG };
+  function archerSVG(team) {
+    const c = TEAM_COLORS[team];
+    const inner =
+      '<rect x="40" y="76" width="8" height="14" rx="2" fill="#3a2a1c"/>' +
+      '<rect x="54" y="76" width="8" height="14" rx="2" fill="#3a2a1c"/>' +
+      '<path d="M34 50 Q50 40 66 50 L68 84 Q50 92 32 84 Z" fill="' + c.main + '" stroke="#2a160c" stroke-width="1.2"/>' +
+      '<path d="M36 48 Q50 58 64 48" fill="none" stroke="#6b3a22" stroke-width="3"/>' +
+      '<path d="M30 34 Q18 52 30 74" fill="none" stroke="#c4a36a" stroke-width="3.2"/>' +
+      '<path d="M30 34 L30 74" stroke="#5c4630" stroke-width="1"/>' +
+      '<line x1="46" y1="36" x2="78" y2="28" stroke="#8d6a3a" stroke-width="2"/>' +
+      '<polygon points="78,28 72,26 73,32" fill="#d9d3c5"/>' +
+      '<rect x="62" y="46" width="8" height="16" rx="1" fill="#6b3a22" stroke="#2a160c" stroke-width="0.8"/>' +
+      '<line x1="64" y1="48" x2="68" y2="48" stroke="#e6d7b0" stroke-width="1"/>' +
+      '<line x1="64" y1="52" x2="68" y2="52" stroke="#e6d7b0" stroke-width="1"/>' +
+      '<line x1="64" y1="56" x2="68" y2="56" stroke="#e6d7b0" stroke-width="1"/>' +
+      '<circle cx="50" cy="32" r="12" fill="#e0b088"/>' +
+      '<path d="M34 30 Q50 14 66 28 Q50 22 34 30" fill="#4a3424"/>' +
+      '<path d="M36 28 Q32 40 40 46" fill="#4a3424"/>' +
+      '<path d="M64 26 Q70 38 60 44" fill="#4a3424"/>' +
+      '<rect x="40" y="30" width="20" height="3" fill="' + c.dark + '"/>';
+    return base(inner, team);
+  }
+
+  function warriorSVG(team) {
+    const c = TEAM_COLORS[team];
+    const inner =
+      '<rect x="36" y="78" width="12" height="14" rx="2" fill="#4a4e55"/>' +
+      '<rect x="54" y="78" width="12" height="14" rx="2" fill="#4a4e55"/>' +
+      '<path d="M28 52 Q50 40 72 52 L76 86 Q50 96 24 86 Z" fill="#8d939c" stroke="#2c3138" stroke-width="2"/>' +
+      '<path d="M40 54 L50 78 L60 54" fill="none" stroke="#2c3138" stroke-width="2"/>' +
+      '<circle cx="22" cy="58" r="11" fill="#b7bdc6" stroke="#2c3138" stroke-width="2"/>' +
+      '<circle cx="78" cy="58" r="11" fill="#b7bdc6" stroke="#2c3138" stroke-width="2"/>' +
+      '<rect x="46" y="62" width="8" height="14" fill="' + c.main + '"/>' +
+      '<circle cx="50" cy="30" r="14" fill="#9aa1ab" stroke="#2c3138" stroke-width="2"/>' +
+      '<rect x="38" y="28" width="24" height="7" rx="2" fill="#1a1c20"/>' +
+      '<path d="M36 20 Q50 6 64 20 Q50 14 36 20" fill="' + c.main + '" stroke="#2c3138" stroke-width="1"/>' +
+      '<rect x="47" y="8" width="6" height="12" fill="' + c.dark + '"/>';
+    return base(inner, team);
+  }
+
+  function itemFinderSVG(team) {
+    const c = TEAM_COLORS[team];
+    const inner =
+      '<ellipse cx="50" cy="70" rx="22" ry="18" fill="#6f8f45" stroke="#2d4018" stroke-width="1.5"/>' +
+      '<path d="M32 66 Q50 52 68 66 L70 82 Q50 92 30 82 Z" fill="' + c.main + '"/>' +
+      '<circle cx="50" cy="40" r="14" fill="#8fb356"/>' +
+      '<path d="M30 38 L18 22 L34 32 Z" fill="#7aa348" stroke="#2d4018" stroke-width="1"/>' +
+      '<path d="M70 38 L82 22 L66 32 Z" fill="#7aa348" stroke="#2d4018" stroke-width="1"/>' +
+      '<ellipse cx="44" cy="40" rx="4" ry="5" fill="#f4f1c8"/>' +
+      '<ellipse cx="56" cy="40" rx="4" ry="5" fill="#f4f1c8"/>' +
+      '<circle cx="44" cy="41" r="2" fill="#1b140c"/>' +
+      '<circle cx="56" cy="41" r="2" fill="#1b140c"/>' +
+      '<path d="M44 48 Q50 54 56 48" fill="none" stroke="#2d4018" stroke-width="1.4"/>' +
+      '<path d="M46 50 L44 54 M54 50 L56 54" stroke="#f4f1c8" stroke-width="1.2"/>' +
+      '<rect x="64" y="58" width="14" height="16" rx="2" fill="#6b4a2a" stroke="#2a1a0c" stroke-width="1"/>' +
+      '<path d="M66 58 Q71 50 78 58" fill="none" stroke="#2a1a0c" stroke-width="1.5"/>';
+    return base(inner, team);
+  }
+
+  function magicWomanSVG(team) {
+    const c = TEAM_COLORS[team];
+    const inner =
+      '<path d="M30 58 Q50 44 70 58 L74 90 Q50 98 26 90 Z" fill="' + c.main + '" stroke="#241428" stroke-width="1.2"/>' +
+      '<path d="M38 56 Q50 70 62 56" fill="#1a1020" opacity="0.35"/>' +
+      '<circle cx="46" cy="40" r="11" fill="#e6c2a0"/>' +
+      '<path d="M32 40 Q40 22 52 28 Q58 18 64 36 Q52 32 34 48 Z" fill="#2a1a14"/>' +
+      '<rect x="70" y="18" width="3" height="58" rx="1" fill="#6b5130"/>' +
+      '<ellipse cx="78" cy="16" rx="8" ry="5" fill="#2f6a32" stroke="#163318" stroke-width="0.8"/>' +
+      '<path d="M84 16 L92 14 L86 18 Z" fill="#1d4a22"/>' +
+      '<path d="M72 10 L74 4 L78 12" fill="#8d2a2a"/>' +
+      '<path d="M80 8 L86 2 L82 12" fill="#8d2a2a"/>' +
+      '<circle cx="76" cy="15" r="1.3" fill="#f2e27a"/>' +
+      '<circle cx="34" cy="72" r="4" fill="#e6c2a0"/>';
+    return base(inner, team);
+  }
+
+  const BUILDERS = {
+    vip: vipSVG, doctor: doctorSVG, sneaker: sneakerSVG, normal: normalSVG,
+    archer: archerSVG, warrior: warriorSVG, 'item-finder': itemFinderSVG, 'magic-woman': magicWomanSVG,
+  };
 
   function pieceSVG(type, team) {
     return (BUILDERS[type] || normalSVG)(team);

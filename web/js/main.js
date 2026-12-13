@@ -18,6 +18,8 @@
     boardWrap: document.getElementById('boardWrap'),
     sidePanel: document.getElementById('sidePanel'),
     mapChip: document.getElementById('mapChip'),
+    extChip: document.getElementById('extChip'),
+    buffLine: document.getElementById('buffLine'),
 
     modeSelectPanel: document.getElementById('modeSelectPanel'),
     mode2pBtn: document.getElementById('mode2pBtn'),
@@ -41,6 +43,18 @@
     voteResultText: document.getElementById('voteResultText'),
     voteResultCards: document.getElementById('voteResultCards'),
     voteGoBtn: document.getElementById('voteGoBtn'),
+    extStage: document.getElementById('extStage'),
+    extTitle: document.getElementById('extTitle'),
+    extHint: document.getElementById('extHint'),
+    extChoices: document.getElementById('extChoices'),
+    extBlockedOverlay: document.getElementById('extBlockedOverlay'),
+    extBlockedText: document.getElementById('extBlockedText'),
+    extBlockedBtn: document.getElementById('extBlockedBtn'),
+    extResultOverlay: document.getElementById('extResultOverlay'),
+    extResultTitle: document.getElementById('extResultTitle'),
+    extResultText: document.getElementById('extResultText'),
+    extResultCards: document.getElementById('extResultCards'),
+    extGoBtn: document.getElementById('extGoBtn'),
 
     setupPanel: document.getElementById('setupPanel'),
     setupTitle: document.getElementById('setupTitle'),
@@ -57,7 +71,12 @@
     turnHint: document.getElementById('turnHint'),
     dieMainSlot: document.getElementById('dieMainSlot'),
     dieMain: document.getElementById('dieMain'),
+    fireBtn: document.getElementById('fireBtn'),
+    skipFireBtn: document.getElementById('skipFireBtn'),
     rollMoveBtn: document.getElementById('rollMoveBtn'),
+    itemPanel: document.getElementById('itemPanel'),
+    itemLockNote: document.getElementById('itemLockNote'),
+    itemButtons: document.getElementById('itemButtons'),
     stayBtn: document.getElementById('stayBtn'),
     rescueBtn: document.getElementById('rescueBtn'),
     endTurnBtn: document.getElementById('endTurnBtn'),
@@ -107,9 +126,15 @@
     return name;
   }
   function capitalize(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
-  function describePiece(p) { return teamLabel(p.team) + ' ' + capitalize(p.type); }
+  const X = window.VIPExtensions;
+  function pieceName(type) {
+    const ext = X && X.pieceById(type);
+    if (ext) return ext.name;
+    return capitalize(type);
+  }
+  function describePiece(p) { return teamLabel(p.team) + ' ' + pieceName(p.type); }
   function modifierNote(piece) {
-    const m = E.movementModifier(piece.type, piece);
+    const m = E.movementModifier(piece.type, piece, state);
     if (m === 0) return '';
     return ' (' + (m > 0 ? '+' + m : m) + ' move)';
   }
@@ -422,6 +447,8 @@
     onJailPick: null,
     setupSelectedId: null,
     setupTeam: null,
+    onShieldPick: null,
+    shotInfo: null,
   };
 
   function getPiece(id) { return state.pieces.find(p => p.id === id); }
@@ -470,15 +497,99 @@
         const rect = squareRect(piece.col, piece.row);
         el.style.left = rect.left;
         el.style.top = rect.top;
-        el.classList.toggle('selected', piece.id === ui.selectedPieceId);
-        el.classList.toggle('forced-flag',
-          !!(state.pendingForcedFight && state.pendingForcedFight.forcedPieceId === piece.id));
+    el.classList.toggle('selected', piece.id === ui.selectedPieceId);
+    el.classList.toggle('forced-flag',
+      !!(state.pendingForcedFight && state.pendingForcedFight.forcedPieceId === piece.id));
+    el.classList.toggle('aura', !!(X && X.receivesAura(state, piece)));
+    el.classList.toggle('immortal', piece.type === 'magic-woman');
+    el.classList.toggle('entrenched', !!(X && piece.location === 'board' && X.isTrenchAt(state, piece.col, piece.row, piece.level)));
+    el.querySelectorAll('.piece-badge').forEach(n => n.remove());
+    if (piece.type === 'archer' && (piece.bulletsRemaining || 0) > 0) {
+      const b = document.createElement('span');
+      b.className = 'piece-badge bullets';
+      b.textContent = String(piece.bulletsRemaining);
+      b.title = piece.bulletsRemaining + ' arrow' + (piece.bulletsRemaining === 1 ? '' : 's') + ' left';
+      el.appendChild(b);
+    }
+    if (piece.shield && piece.shield.turnsRemaining > 0) {
+      const b = document.createElement('span');
+      b.className = 'piece-badge shield';
+      b.textContent = 'S' + piece.shield.turnsRemaining;
+      b.title = 'Shielded for ' + piece.shield.turnsRemaining + ' more turn' + (piece.shield.turnsRemaining === 1 ? '' : 's');
+      el.appendChild(b);
+    }
+    if (piece.type === 'magic-woman') {
+      const b = document.createElement('span');
+      b.className = 'piece-badge immortal';
+      b.textContent = 'Immortal';
+      b.title = 'Immortal — cannot be attacked, shot, or captured';
+      el.appendChild(b);
+      el.title = 'Immortal — cannot be attacked, shot, or captured';
+    } else if (X && piece.location === 'board' && X.isTrenchAt(state, piece.col, piece.row, piece.level)) {
+      el.title = 'Unattackable while standing in the trench';
+    } else {
+      el.removeAttribute('title');
+    }
       } else if (!animatingRemoval.has(piece.id)) {
         const el = tokenEls.get(piece.id);
         if (el) { el.remove(); tokenEls.delete(piece.id); }
       }
     });
     syncReservePanels();
+    refreshTrenchMarks();
+    refreshBuffHud();
+  }
+
+  function refreshTrenchMarks() {
+    if (!dom.boardsMount) return;
+    dom.boardsMount.querySelectorAll('.square.trench').forEach(el => {
+      el.classList.remove('trench');
+      if (el.dataset.trenchTitle) {
+        el.removeAttribute('title');
+        delete el.dataset.trenchTitle;
+      }
+      const tag = el.querySelector('.trench-tag');
+      if (tag) tag.remove();
+    });
+    if (!state || !state.trenches) return;
+    state.trenches.forEach(t => {
+      const el = squareEls.get(sqKey(t.level || 'over', t.col, t.row));
+      if (!el) return;
+      el.classList.add('trench');
+      el.dataset.trenchTitle = '1';
+      el.title = 'Trench — occupants are unattackable. Non-VIP pieces may enter. Stay at most 3 turns. VIPs cannot enter.';
+      if (!el.querySelector('.trench-tag')) {
+        const tag = document.createElement('span');
+        tag.className = 'trench-tag';
+        tag.textContent = 'Safe';
+        el.appendChild(tag);
+      }
+    });
+  }
+
+  function refreshBuffHud() {
+    if (!dom.buffLine) return;
+    const horns = (state && state.warHorns) || [];
+    if (!horns.length || !state || !state.pieces) {
+      dom.buffLine.textContent = '';
+      dom.buffLine.classList.add('hidden');
+      return;
+    }
+    dom.buffLine.classList.remove('hidden');
+    dom.buffLine.textContent = horns.map(w => (TEAM_NAMES[w.team] || w.team) + ' War Horn +1 move').join(' · ');
+  }
+
+  function renderExtChip() {
+    if (!dom.extChip) return;
+    if (!state || !state.matchLive) {
+      dom.extChip.classList.add('hidden');
+      return;
+    }
+    dom.extChip.classList.remove('hidden');
+    const on = !!state.extensionsEnabled;
+    dom.extChip.textContent = on ? 'Extensions on' : 'Extensions off';
+    dom.extChip.classList.toggle('on', on);
+    dom.extChip.classList.toggle('off', !on);
   }
 
   function syncReservePanels() {
@@ -562,6 +673,9 @@
     dom.boardWrap.classList.add('hidden');
     dom.voteStage.classList.remove('hidden');
     dom.voteResultOverlay.classList.add('hidden');
+    dom.extStage.classList.add('hidden');
+    dom.extBlockedOverlay.classList.add('hidden');
+    dom.extResultOverlay.classList.add('hidden');
     renderVote();
     dom.statusLine.textContent = 'Vote for a map.';
     dom.mapChip.textContent = '';
@@ -654,8 +768,213 @@
     dom.voteResultOverlay.classList.remove('hidden');
     dom.voteGoBtn.onclick = () => {
       dom.voteResultOverlay.classList.add('hidden');
-      beginMatch(result.mapId);
+      afterMapChosen(result.mapId);
     };
+  }
+
+  // ---------------- extensions vote (after the map is chosen) ----------------
+  let pendingMapId = null;
+  let extensionsOn = false;
+  let extensionVotes = [null, null];
+  let extensionStep = 0;
+  let extensionPicks = {};
+  let pickTeams = [];
+
+  function seatName(team) {
+    const cpus = pendingMapId ? E.cpuTeamsFor(pendingMapId, gameMode) : [];
+    if (cpus.includes(team)) {
+      if (team === 'north') return 'CPU';
+      return (TEAM_NAMES[team] || team) + ' (CPU)';
+    }
+    if (team === 'south') return 'Player 1';
+    if (team === 'north') return 'Player 2';
+    return TEAM_NAMES[team] || team;
+  }
+
+  function afterMapChosen(mapId) {
+    pendingMapId = mapId;
+    extensionsOn = false;
+    extensionPicks = {};
+    const info = E.extensionAvailability(mapId);
+    dom.voteStage.classList.add('hidden');
+    if (!info.allowed) {
+      const noun = info.min === 1 ? 'piece' : 'pieces';
+      dom.extBlockedText.textContent = 'Extensions unavailable on this map — back row only fits ' + info.min + ' ' + noun + '.';
+      dom.extBlockedOverlay.classList.remove('hidden');
+      dom.extBlockedBtn.onclick = () => {
+        dom.extBlockedOverlay.classList.add('hidden');
+        beginMatch(mapId);
+      };
+      dom.statusLine.textContent = 'Extensions unavailable on this map.';
+      return;
+    }
+    showExtVote();
+  }
+
+  function showExtVote() {
+    extensionStep = 0;
+    extensionVotes = [null, null];
+    dom.extStage.classList.remove('hidden');
+    dom.sidePanel.classList.add('hidden');
+    dom.boardWrap.classList.add('hidden');
+    dom.extResultOverlay.classList.add('hidden');
+    renderExtVote();
+    dom.statusLine.textContent = 'Vote on extensions.';
+  }
+
+  function renderExtVote() {
+    const who = voterName(extensionStep);
+    dom.extTitle.textContent = who + ' — play with Extensions?';
+    dom.extHint.textContent = extensionStep === 0
+      ? 'Extensions add a sixth piece. Both players must vote Yes or they stay off. The other side votes next, in private.'
+      : 'Player 2, vote Yes or No. You are not shown Player 1’s vote yet. Extensions turn on only if you both vote Yes.';
+    dom.extChoices.innerHTML = '';
+    [['yes', 'Yes', 'Each player will choose one extension piece.'], ['no', 'No', 'Standard pieces only.']].forEach(([id, label, sub]) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn-primary mode-choice-btn ext-vote-btn';
+      btn.dataset.extVote = id;
+      btn.innerHTML = label + '<span class="mode-choice-sub">' + sub + '</span>';
+      btn.addEventListener('click', () => castExtVote(id === 'yes'));
+      dom.extChoices.appendChild(btn);
+    });
+  }
+
+  function castExtVote(yes) {
+    extensionVotes[extensionStep] = yes;
+    if (extensionStep === 0 && gameMode === 'human') {
+      showHandoff('Pass the device to Player 2',
+        'Player 1 has voted on Extensions. Hand the device over so Player 2 can vote without seeing that choice.',
+        () => { extensionStep = 1; renderExtVote(); });
+      return;
+    }
+    if (extensionStep === 0 && gameMode === 'bot') {
+      extensionVotes[1] = E.cpuExtensionsVote(Math.random());
+    }
+    showExtResult(E.resolveExtensionsVote(extensionVotes[0], extensionVotes[1]));
+  }
+
+  function showExtResult(result) {
+    extensionsOn = result.extensionsEnabled;
+    dom.extResultCards.innerHTML = '';
+    result.votes.forEach((yes, i) => {
+      const pill = document.createElement('div');
+      pill.className = 'vote-pill' + (yes ? ' winner' : '');
+      const who = document.createElement('div');
+      who.className = 'who';
+      who.textContent = voterName(i);
+      const what = document.createElement('div');
+      what.className = 'what';
+      what.textContent = yes ? 'Yes' : 'No';
+      pill.appendChild(who);
+      pill.appendChild(what);
+      dom.extResultCards.appendChild(pill);
+    });
+    dom.extResultTitle.textContent = result.extensionsEnabled ? 'Extensions ON' : 'Extensions OFF';
+    const v0 = result.votes[0] ? 'Yes' : 'No';
+    const v1 = result.votes[1] ? 'Yes' : 'No';
+    dom.extResultText.textContent = voterName(0) + ' voted ' + v0 + '. ' + voterName(1) + ' voted ' + v1 + '. '
+      + (result.extensionsEnabled
+        ? 'Both voted Yes, so Extensions are ON for this game.'
+        : 'Extensions are OFF for this game. Both players have to vote Yes.');
+    dom.extResultOverlay.classList.remove('hidden');
+    dom.extGoBtn.textContent = result.extensionsEnabled ? 'Choose pieces' : 'Set up pieces';
+    dom.extGoBtn.onclick = () => {
+      dom.extResultOverlay.classList.add('hidden');
+      if (result.extensionsEnabled) startExtensionPicks();
+      else beginMatch(pendingMapId);
+    };
+  }
+
+  function startExtensionPicks() {
+    pickTeams = E.mapById(pendingMapId).teams.slice();
+    extensionPicks = {};
+    advanceExtensionPick();
+  }
+
+  function advanceExtensionPick() {
+    if (!pickTeams.length) {
+      showPickSummary();
+      return;
+    }
+    const team = pickTeams[0];
+    const cpus = E.cpuTeamsFor(pendingMapId, gameMode);
+    if (cpus.includes(team)) {
+      extensionPicks[team] = E.cpuExtensionPick(Math.random());
+      pickTeams.shift();
+      advanceExtensionPick();
+      return;
+    }
+    const already = Object.keys(extensionPicks).some(t => !cpus.includes(t));
+    if (already && gameMode === 'human') {
+      showHandoff('Pass the device',
+        seatName(team) + ' will choose an extension piece in private.',
+        () => renderExtensionPick(team));
+    } else {
+      renderExtensionPick(team);
+    }
+  }
+
+  function renderExtensionPick(team) {
+    dom.extStage.classList.remove('hidden');
+    dom.extTitle.textContent = seatName(team) + ' — choose one extension';
+    dom.extHint.textContent = 'This piece joins your five starters (six on the back row). Other players’ choices stay hidden until everyone has picked.';
+    dom.extChoices.innerHTML = '';
+    E.EXTENSIONS.forEach(ext => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'ext-card';
+      btn.dataset.extId = ext.id;
+      const title = document.createElement('h3');
+      title.textContent = ext.name;
+      const blurb = document.createElement('p');
+      blurb.className = 'blurb';
+      blurb.textContent = ext.blurb;
+      const list = document.createElement('ul');
+      ext.bullets.forEach(text => {
+        const li = document.createElement('li');
+        li.textContent = text;
+        list.appendChild(li);
+      });
+      btn.appendChild(title);
+      btn.appendChild(blurb);
+      btn.appendChild(list);
+      btn.addEventListener('click', () => {
+        extensionPicks[team] = ext.id;
+        pickTeams.shift();
+        advanceExtensionPick();
+      });
+      dom.extChoices.appendChild(btn);
+    });
+    dom.statusLine.textContent = seatName(team) + ' is choosing an extension.';
+  }
+
+  function showPickSummary() {
+    const map = E.mapById(pendingMapId);
+    dom.extResultCards.innerHTML = '';
+    map.teams.forEach(team => {
+      const pill = document.createElement('div');
+      pill.className = 'vote-pill winner';
+      const who = document.createElement('div');
+      who.className = 'who';
+      who.textContent = seatName(team);
+      const what = document.createElement('div');
+      what.className = 'what';
+      const picked = E.extensionById(extensionPicks[team]);
+      what.textContent = picked ? picked.name : '—';
+      pill.appendChild(who);
+      pill.appendChild(what);
+      dom.extResultCards.appendChild(pill);
+    });
+    dom.extResultTitle.textContent = 'Pieces chosen';
+    dom.extResultText.textContent = 'Each player brings one extension. Place all six pieces on your back row.';
+    dom.extGoBtn.textContent = 'Set up pieces';
+    dom.extGoBtn.onclick = () => {
+      dom.extResultOverlay.classList.add('hidden');
+      dom.extStage.classList.add('hidden');
+      beginMatch(pendingMapId);
+    };
+    dom.extResultOverlay.classList.remove('hidden');
   }
 
   // ---------------- setup ----------------
@@ -665,15 +984,25 @@
     tokenEls.forEach(el => el.remove());
     tokenEls.clear();
     dom.logPanel.innerHTML = '';
-    state = E.createMatch(mapId, gameMode);
+    state = E.createMatch(mapId, gameMode, {
+      extensionsEnabled: extensionsOn,
+      picks: extensionPicks,
+    });
+    state.matchLive = true;
     if (Bot.resetMemory) Bot.resetMemory();
     dom.voteStage.classList.add('hidden');
+    dom.extStage.classList.add('hidden');
     dom.sidePanel.classList.remove('hidden');
     dom.boardWrap.classList.remove('hidden');
     buildBoard();
     syncTokens();
     updateUndoButton();
     setupQueue = E.mapOf(state).teams.slice();
+    renderExtChip();
+    const extNote = state.extensionsEnabled
+      ? 'Extensions are ON. Each side has six pieces.'
+      : 'Extensions are OFF.';
+    log(extNote, true);
     const note = mapId === 'four'
       ? 'Four-player match. ' + (gameMode === 'bot' ? 'You are Red (South); three CPUs join.' : 'Red and Blue are human; Green and Purple are CPUs.')
       : E.mapById(mapId).name + ' selected.';
@@ -711,9 +1040,10 @@
     dom.modeSelectPanel.classList.add('hidden');
     dom.setupTitle.textContent = teamLabel(team) + ' Setup';
     const edge = E.mapOf(state).home[team].row ? 'home row' : 'home column';
-    dom.statusLine.textContent = teamLabel(team) + ' — arrange your 5 pieces on your ' + edge + '.';
+    const squad = state.pieces.filter(p => p.team === team).length;
+    dom.statusLine.textContent = teamLabel(team) + ' — arrange your ' + squad + ' pieces on your ' + edge + '.';
     if (dom.setupHint) {
-      dom.setupHint.textContent = 'Place all 5 pieces on your ' + edge + '. Click a piece below, then click a highlighted square.';
+      dom.setupHint.textContent = 'Place all ' + squad + ' pieces on your ' + edge + '. Click a piece below, then click a highlighted square.';
     }
     clearSquareHighlights();
     renderSetupTray();
@@ -727,7 +1057,7 @@
       const item = document.createElement('div');
       item.className = 'tray-item' + (p.id === ui.setupSelectedId ? ' selected' : '');
       item.innerHTML = ART.pieceSVG(p.type, p.team);
-      item.title = capitalize(p.type);
+      item.title = pieceName(p.type);
       item.addEventListener('click', () => {
         ui.setupSelectedId = (ui.setupSelectedId === p.id) ? null : p.id;
         renderSetupTray();
@@ -789,6 +1119,7 @@
       ['normal', plan.normals[0]],
       ['normal', plan.normals[1]],
     ];
+    if (plan.extension) seq.push([plan.extensionType, plan.extension]);
     for (const [type, sq] of seq) {
       const p = state.pieces.find(x => x.team === team && x.type === type && x.location === 'unplaced');
       p.col = sq.col; p.row = sq.row; p.level = 'over'; p.location = 'board';
@@ -852,6 +1183,7 @@
 
   // ---------------- turns ----------------
   function beginTurn() {
+    if (X) X.prepareTurn(state, state.turn);
     history.push(cloneState(state));
     updateUndoButton();
     enterTurnState();
@@ -868,6 +1200,7 @@
     renderTurnIndicator();
     dom.statusLine.textContent = E.mapOf(state).name;
     syncTokens();
+    refreshItemPanel();
 
     if (state.pendingForcedFight && state.pendingForcedFight.forTeam === state.turn) {
       const pf = state.pendingForcedFight;
@@ -892,6 +1225,8 @@
 
   function hideAllActionButtons() {
     dom.rollMoveBtn.classList.add('hidden');
+    dom.fireBtn.classList.add('hidden');
+    dom.skipFireBtn.classList.add('hidden');
     dom.stayBtn.classList.add('hidden');
     dom.rescueBtn.classList.add('hidden');
     dom.endTurnBtn.classList.add('hidden');
@@ -901,10 +1236,197 @@
     ui.selectedPieceId = id;
     syncTokens();
     const piece = getPiece(id);
-    dom.turnHint.textContent = 'Selected ' + describePiece(piece) + modifierNote(piece) + '. Roll to see how far it can move.';
-    setModBadge(dom.dieMainSlot, E.movementModifier(piece.type, piece), 'move');
+    if (E.canArcherFire(piece)) {
+      const range = E.archerRange(state, piece);
+      ui.mode = 'archer-choice';
+      dom.turnHint.textContent = describePiece(piece) + ' has ' + piece.bulletsRemaining
+        + ' arrow' + (piece.bulletsRemaining === 1 ? '' : 's') + ' left (max 1 this turn). Fire (range '
+        + range + (range === 2 ? ', trench' : '') + '), then move — or skip firing and move.';
+      dom.fireBtn.classList.remove('hidden');
+      dom.skipFireBtn.classList.remove('hidden');
+      dom.rollMoveBtn.classList.add('hidden');
+      return;
+    }
+    promptMoveRoll(piece);
+  }
+
+  function promptMoveRoll(piece) {
+    const spent = piece.type === 'archer' && (piece.bulletsRemaining || 0) === 0;
+    dom.turnHint.textContent = spent
+      ? describePiece(piece) + ' is out of arrows and moves as a normal piece. Roll to see how far.'
+      : 'Selected ' + describePiece(piece) + modifierNote(piece) + '. Roll to see how far it can move.';
+    setModBadge(dom.dieMainSlot, E.movementModifier(piece.type, piece, state), 'move');
+    dom.fireBtn.classList.add('hidden');
+    dom.skipFireBtn.classList.add('hidden');
     dom.rollMoveBtn.classList.remove('hidden');
     ui.mode = 'await-roll';
+  }
+
+  dom.fireBtn.addEventListener('click', () => {
+    const piece = getPiece(ui.selectedPieceId);
+    if (!piece || !E.canArcherFire(piece)) return;
+    beginArcherAim(piece);
+  });
+  dom.skipFireBtn.addEventListener('click', () => {
+    const piece = getPiece(ui.selectedPieceId);
+    if (!piece) return;
+    dom.fireBtn.classList.add('hidden');
+    dom.skipFireBtn.classList.add('hidden');
+    promptMoveRoll(piece);
+  });
+
+  function beginArcherAim(piece) {
+    clearSquareHighlights();
+    ui.shotInfo = E.archerTargets(state, piece);
+    ui.mode = 'choose-shot';
+    dom.fireBtn.classList.add('hidden');
+    dom.skipFireBtn.classList.remove('hidden');
+    const range = ui.shotInfo.range;
+    ui.shotInfo.rays.forEach(ray => {
+      ray.squares.forEach(sq => {
+        const el = squareEls.get(sqKey(sq.level, sq.col, sq.row));
+        if (!el) return;
+        el.classList.add('reachable');
+        if (sq.enemyId) el.classList.add('fight-target');
+      });
+    });
+    dom.turnHint.textContent = ui.shotInfo.targets.length
+      ? 'Click a highlighted square to fire (range ' + range + '). One arrow this turn. Misses (1–3) end the turn.'
+      : 'No one to shoot. Skip firing and move, or click a highlighted empty square to loose the arrow.';
+  }
+
+  async function handleShotClick(col, row, level) {
+    const piece = getPiece(ui.selectedPieceId);
+    if (!piece || !ui.shotInfo) return;
+    const lv = level || 'over';
+    const ray = ui.shotInfo.rays.find(r => r.squares.some(s => s.col === col && s.row === row && (s.level || 'over') === lv));
+    if (!ray) return;
+    setBusy(true);
+    clearSquareHighlights();
+    dom.skipFireBtn.classList.add('hidden');
+    ui.mode = 'resolving';
+    const shotResult = await runArcherShot(piece, ray.enemy || null);
+    if (state.phase === 'gameover') { showGameOver(); return; }
+    if (!shotResult || !shotResult.ok) {
+      dom.turnHint.textContent = 'That shot cannot be taken.';
+      dom.endTurnBtn.classList.remove('hidden');
+      ui.mode = 'turn-end-ready';
+      setBusy(false);
+      return;
+    }
+    if (shotResult.turnEnds || piece.location !== 'board') {
+      await requestEndTurn();
+      return;
+    }
+    setBusy(false);
+    promptMoveRoll(piece);
+  }
+
+  async function runArcherShot(archer, enemy) {
+    dom.fightAttackerIcon.innerHTML = ART.pieceSVG(archer.type, archer.team);
+    dom.fightDefenderIcon.innerHTML = enemy ? ART.pieceSVG(enemy.type, enemy.team) : '';
+    dom.fightAttackerRoll.innerHTML = '';
+    dom.fightDefenderRoll.innerHTML = '';
+    dom.fightResultText.textContent = enemy
+      ? describePiece(archer) + ' shoots at ' + describePiece(enemy) + '!'
+      : describePiece(archer) + ' looses an arrow.';
+    dom.fightOverlay.classList.remove('hidden');
+    let aim = null;
+    let armor = null;
+    if (enemy) {
+      const aimEl = document.createElement('div');
+      aimEl.className = 'die';
+      dom.fightAttackerRoll.appendChild(aimEl);
+      aim = await rollDieAnimated(aimEl, botDelay > 200 ? 700 : 40);
+      log(describePiece(archer) + ' aim roll: ' + aim + ' (1–3 miss, 4–6 hit).', true);
+      if (aim >= 4) {
+        dom.fightResultText.textContent = 'Hit! ' + describePiece(enemy) + ' rolls armor (1–2 killed, 3–5 jailed, 6 saved).';
+        const armorEl = document.createElement('div');
+        armorEl.className = 'die';
+        dom.fightDefenderRoll.appendChild(armorEl);
+        armor = await rollDieAnimated(armorEl, botDelay > 200 ? 700 : 40);
+        log(describePiece(enemy) + ' armor roll: ' + armor + '.', true);
+      }
+    }
+    const outcome = E.resolveArcherShot(state, archer, enemy, aim, armor);
+    let msg;
+    if (!outcome.ok) msg = 'The shot is not allowed (' + outcome.reason + ').';
+    else if (outcome.result === 'miss') msg = 'The arrow misses (rolled ' + outcome.aimDie + '). The turn ends.';
+    else if (outcome.result === 'spent') msg = 'The arrow finds no target. ' + describePiece(archer) + ' may still move.';
+    else if (outcome.result === 'armor') msg = describePiece(enemy) + '’s armor saves them (rolled ' + outcome.armorDie + ').';
+    else if (outcome.result === 'killed') msg = describePiece(enemy) + ' is killed by the arrow (rolled ' + outcome.armorDie + ').';
+    else if (outcome.result === 'jail') msg = describePiece(enemy) + ' is ' + (outcome.outcome === 'jail' ? 'sent to jail' : 'sent to the reserve') + ' (rolled ' + outcome.armorDie + ').';
+    else msg = 'The arrow is spent.';
+    dom.fightResultText.textContent = msg;
+    log(msg, true);
+    if (enemy && (outcome.result === 'killed' || outcome.outcome === 'vip-captured' || outcome.outcome === 'vip-eliminated')) {
+      fadeToken(enemy);
+    }
+    syncTokens();
+    refreshItemPanel();
+    await delay(botDelay > 200 ? 400 : 20);
+    if (botDelay > 200) await waitForContinue(dom.fightContinueBtn);
+    dom.fightOverlay.classList.add('hidden');
+    return outcome;
+  }
+
+  function refreshItemPanel() {
+    if (!dom.itemPanel) return;
+    dom.itemButtons.innerHTML = '';
+    const playing = state && state.phase === 'playing' && !isCpu(state.turn);
+    const finder = playing && state.pieces.find(p =>
+      p.team === state.turn && p.type === 'item-finder' && p.location !== 'dead' && p.location !== 'unplaced');
+    if (!finder) {
+      dom.itemPanel.classList.add('hidden');
+      return;
+    }
+    dom.itemPanel.classList.remove('hidden');
+    const locked = !!finder.itemUsed;
+    const used = locked ? X.itemById(finder.itemUsed) : null;
+    dom.itemLockNote.textContent = locked
+      ? (used ? used.name : 'An item') + ' was used. The other items are locked for the rest of the game.'
+      : 'Choose one item. This choice is permanent — the other two can never be used.';
+    X.ITEMS.forEach(item => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn';
+      btn.textContent = item.name;
+      const legal = !locked && X.legalItems(state, finder).indexOf(item.id) >= 0;
+      btn.disabled = !legal;
+      if (locked) btn.title = 'Already used an item — locked for the rest of the game.';
+      else if (item.id === 'shovel' && finder.location !== 'board') btn.title = 'Shovel can only be used on the square the Item Finder is standing on.';
+      else btn.title = item.summary;
+      btn.addEventListener('click', () => {
+        if (btn.disabled) return;
+        if (item.id === 'shield') {
+          dom.turnHint.textContent = 'Click a piece on your team to give them the Shield.';
+          ui.mode = 'choose-shield-target';
+          ui.onShieldPick = (target) => {
+            const res = X.useItem(state, finder.id, 'shield', { targetId: target.id });
+            if (!res.ok) {
+              dom.turnHint.textContent = 'Shield could not be used.';
+              refreshItemPanel();
+              return;
+            }
+            log(describePiece(finder) + ' gives the Shield to ' + describePiece(target) + ' (5 turns). The other items are locked.', true);
+            syncTokens();
+            refreshItemPanel();
+          };
+          return;
+        }
+        const res = X.useItem(state, finder.id, item.id, {});
+        if (!res.ok) {
+          dom.turnHint.textContent = item.name + ' could not be used.';
+          refreshItemPanel();
+          return;
+        }
+        log(describePiece(finder) + ' uses ' + item.name + '. The other items are locked for the game.', true);
+        syncTokens();
+        refreshItemPanel();
+        if (ui.mode === 'choose-shot') beginArcherAim(getPiece(ui.selectedPieceId));
+      });
+      dom.itemButtons.appendChild(btn);
+    });
   }
 
   dom.rollMoveBtn.addEventListener('click', async () => {
@@ -913,7 +1435,7 @@
     ui.mode = 'resolving';
     const piece = getPiece(ui.selectedPieceId);
     const val = await rollDieAnimated(dom.dieMain);
-    const allowance = E.computeAllowance(piece.type, val, piece);
+    const allowance = E.computeAllowance(piece.type, val, piece, state);
     log(describePiece(piece) + ' rolls ' + val + modifierNote(piece) + ' → can move up to ' + allowance + '.');
     if (allowance === 0) {
       dom.turnHint.textContent = 'No movement possible (rolled ' + val + ').';
@@ -923,8 +1445,14 @@
       return;
     }
     showReachable(piece, allowance);
-    dom.stayBtn.classList.remove('hidden');
-    dom.turnHint.textContent = 'Click a highlighted square to move there (up to ' + allowance + '), or stay in place.';
+    const mustLeave = X && X.mustLeaveTrench(state, piece);
+    if (mustLeave) {
+      dom.stayBtn.classList.add('hidden');
+      dom.turnHint.textContent = 'You have spent 3 turns in the trench and must leave. Click a highlighted square.';
+    } else {
+      dom.stayBtn.classList.remove('hidden');
+      dom.turnHint.textContent = 'Click a highlighted square to move there (up to ' + allowance + '), or stay in place.';
+    }
     ui.mode = 'choose-destination';
     setBusy(false);
   });
@@ -1112,13 +1640,13 @@
       const attackerDieEl = document.createElement('div');
       attackerDieEl.className = 'die';
       dom.fightAttackerRoll.appendChild(attackerDieEl);
-      setModBadge(dom.fightAttackerRoll, E.attackModifier(attacker, state), 'atk');
+      setModBadge(dom.fightAttackerRoll, E.attackModifier(attacker, state, defender), 'atk');
       const dieA = await rollDieAnimated(attackerDieEl, botDelay > 200 ? 700 : 40);
 
       const defenderDieEl = document.createElement('div');
       defenderDieEl.className = 'die';
       dom.fightDefenderRoll.appendChild(defenderDieEl);
-      setModBadge(dom.fightDefenderRoll, E.attackModifier(defender, state), 'atk');
+      setModBadge(dom.fightDefenderRoll, E.attackModifier(defender, state, attacker), 'atk');
       const dieB = await rollDieAnimated(defenderDieEl, botDelay > 200 ? 700 : 40);
 
       scores = E.computeFightScores(attacker, defender, dieA, dieB, state);
@@ -1134,8 +1662,34 @@
     } while (scores.needsReroll && guard++ < 12);
 
     await delay(botDelay > 200 ? 600 : 20);
+    const loserPreview = scores.winnerSide === 'attacker' ? defender : attacker;
+    let shieldDie = null;
+    if (X && X.hasActiveShield(loserPreview)) {
+      dom.fightResultText.textContent = describePiece(loserPreview) + ' is shielded. Rolling a save (6 is safe)...';
+      dom.fightDefenderRoll.innerHTML = '';
+      const saveEl = document.createElement('div');
+      saveEl.className = 'die';
+      dom.fightDefenderRoll.appendChild(saveEl);
+      shieldDie = await rollDieAnimated(saveEl, botDelay > 200 ? 700 : 40);
+      log(describePiece(loserPreview) + ' shield roll: ' + shieldDie + '.', true);
+      if (shieldDie === 6) {
+        const saved = {
+          loserOutcome: 'shield-save',
+          loserId: loserPreview.id,
+          winnerSide: scores.winnerSide,
+          shieldDie: shieldDie,
+        };
+        dom.fightResultText.textContent = describePiece(loserPreview) + ' is saved by the shield (rolled 6).';
+        log(dom.fightResultText.textContent, true);
+        await delay(botDelay > 200 ? 400 : 20);
+        if (botDelay > 200) await waitForContinue(dom.fightContinueBtn);
+        dom.fightOverlay.classList.add('hidden');
+        syncTokens();
+        return saved;
+      }
+    }
     let deathDie = null;
-    if (scores.needsDeathRoll) {
+    if (scores.needsDeathRoll && !(X && X.isUnattackable(state, loserPreview))) {
       dom.fightResultText.textContent = 'Rolling fate for ' + describePiece(defender) + ' (1–3 killed, 4–6 jailed)...';
       dom.fightAttackerRoll.innerHTML = '';
       const fateDieEl = document.createElement('div');
@@ -1149,7 +1703,8 @@
 
     const loser = getPiece(outcome.loserId);
     let resultMsg;
-    if (outcome.loserOutcome === 'vip-captured') resultMsg = describePiece(loser) + ' is captured! Game over.';
+    if (outcome.loserOutcome === 'unattackable') resultMsg = describePiece(loser) + ' cannot be captured.';
+    else if (outcome.loserOutcome === 'vip-captured') resultMsg = describePiece(loser) + ' is captured! Game over.';
     else if (outcome.loserOutcome === 'vip-eliminated') resultMsg = describePiece(loser) + ' is eliminated. Their remaining army joins ' + teamLabel(state.pieces.find(p => p.id === (scores.winnerSide === 'attacker' ? attacker.id : defender.id)).team) + '.';
     else if (outcome.loserOutcome === 'killed') resultMsg = describePiece(loser) + ' is killed.';
     else if (outcome.loserOutcome === 'jail') resultMsg = describePiece(loser) + ' is sent to jail.';
@@ -1173,6 +1728,7 @@
 
   function applyLoserVisual(loser, outcome) {
     if (!loser) return;
+    if (outcome.loserOutcome === 'unattackable' || outcome.loserOutcome === 'shield-save') return;
     if (outcome.loserOutcome === 'vip-captured' || outcome.loserOutcome === 'vip-eliminated') {
       if (loser.location !== 'board') fadeToken(loser);
       return;
@@ -1336,17 +1892,40 @@
     setBusy(true);
     ui.mode = 'bot-thinking';
     const team = state.turn;
+    const itemChoice = Bot.chooseItemUse(state, team, Math.random());
+    if (itemChoice) {
+      const used = X.useItem(state, itemChoice.finderId, itemChoice.itemId, { targetId: itemChoice.targetId });
+      if (used.ok) {
+        const item = X.itemById(itemChoice.itemId);
+        log(teamLabel(team) + ' uses ' + (item ? item.name : itemChoice.itemId) + '.', true);
+        syncTokens();
+        refreshItemPanel();
+      }
+    }
     dom.turnHint.textContent = teamLabel(team) + ' is choosing a piece...';
     await delay(botDelay);
     const piece = Bot.choosePieceToMove(state, team);
     if (!piece) { await requestEndTurn(); return; }
     ui.selectedPieceId = piece.id;
     syncTokens();
+    if (E.canArcherFire(piece)) {
+      const info = E.archerTargets(state, piece);
+      const shot = Bot.chooseArcherShot(state, piece, info.targets);
+      if (shot) {
+        dom.turnHint.textContent = 'CPU fires with ' + describePiece(piece) + '.';
+        const shotResult = await runArcherShot(piece, shot.enemy);
+        if (state.phase === 'gameover') { showGameOver(); return; }
+        if (!shotResult || shotResult.turnEnds || piece.location !== 'board') {
+          await requestEndTurn();
+          return;
+        }
+      }
+    }
     dom.turnHint.textContent = 'CPU selects ' + describePiece(piece) + modifierNote(piece) + '.';
-    setModBadge(dom.dieMainSlot, E.movementModifier(piece.type, piece), 'move');
+    setModBadge(dom.dieMainSlot, E.movementModifier(piece.type, piece, state), 'move');
     await delay(botDelay);
     const val = await rollDieAnimated(dom.dieMain, botDelay > 200 ? 800 : 40);
-    const allowance = E.computeAllowance(piece.type, val, piece);
+    const allowance = E.computeAllowance(piece.type, val, piece, state);
     log(describePiece(piece) + ' rolls ' + val + modifierNote(piece) + ' → can move up to ' + allowance + '.');
     if (allowance === 0) {
       dom.turnHint.textContent = teamLabel(team) + ' rolled ' + val + ' — no movement.';
@@ -1356,7 +1935,8 @@
     }
     const reachable = showReachable(piece, allowance);
     Bot.noteVisited(piece);
-    const dest = Bot.chooseDestination(state, piece, reachable, team);
+    let dest = Bot.chooseDestination(state, piece, reachable, team);
+    if (!dest && X && X.mustLeaveTrench(state, piece) && reachable.length) dest = reachable[0];
     if (!dest) {
       clearSquareHighlights();
       dom.turnHint.textContent = describePiece(piece) + ' stays in place.';
@@ -1389,8 +1969,17 @@
   function onTokenClick(pieceId) {
     const piece = getPiece(pieceId);
     if (!piece) return;
+    if (ui.mode === 'choose-shield-target') {
+      if (piece.team === state.turn && piece.location !== 'dead' && ui.onShieldPick) {
+        const pick = ui.onShieldPick;
+        ui.onShieldPick = null;
+        ui.mode = 'select-piece';
+        pick(piece);
+      }
+      return;
+    }
     if (ui.mode === 'setup') handleSetupTokenClick(piece);
-    else if (ui.mode === 'select-piece' || ui.mode === 'await-roll') {
+    else if (ui.mode === 'select-piece' || ui.mode === 'await-roll' || ui.mode === 'archer-choice') {
       if (piece.team === state.turn && piece.location === 'board' && !isCpu(state.turn)) selectPiece(pieceId);
     } else if (ui.mode === 'choose-rescue-target') {
       if (piece.location === 'jail' && ui.onJailPick &&
@@ -1410,6 +1999,7 @@
     const row = parseInt(sq.dataset.row, 10);
     const level = sq.dataset.level || 'over';
     if (ui.mode === 'setup') handleSetupSquareClick(col, row);
+    else if (ui.mode === 'choose-shot') handleShotClick(col, row, level);
     else if (ui.mode === 'choose-destination') handleDestinationClick(col, row, level);
     else if (ui.mode === 'awaiting-placement' && ui.onPlacementPick) ui.onPlacementPick(col, row, level);
   });
@@ -1424,6 +2014,8 @@
     ui.pendingRescue = null;
     clearSquareHighlights();
     hideAllActionButtons();
+    if (X) X.tickEndOfTurn(state, state.turn);
+    syncTokens();
     if (state.phase === 'gameover') { showGameOver(); return; }
     state.turn = E.nextTeam(state, state.turn);
     beginTurn();
@@ -1488,6 +2080,11 @@
     dom.fightOverlay.classList.add('hidden');
     dom.handoffOverlay.classList.add('hidden');
     dom.voteResultOverlay.classList.add('hidden');
+    dom.extResultOverlay.classList.add('hidden');
+    dom.extBlockedOverlay.classList.add('hidden');
+    dom.extStage.classList.add('hidden');
+    extensionsOn = false;
+    extensionPicks = {};
     updateUndoButton();
     buildBoard();
     syncReservePanels();
@@ -1496,6 +2093,9 @@
 
   function showModeSelect() {
     dom.voteStage.classList.add('hidden');
+    dom.extStage.classList.add('hidden');
+    dom.extChip.classList.add('hidden');
+    dom.buffLine.classList.add('hidden');
     dom.setupPanel.classList.add('hidden');
     dom.rollOffPanel.classList.add('hidden');
     dom.playPanel.classList.add('hidden');
@@ -1530,7 +2130,11 @@
     E: E,
     startOnMap(mode, mapId) {
       gameMode = mode || 'human';
+      extensionsOn = false;
+      extensionPicks = {};
       dom.voteResultOverlay.classList.add('hidden');
+      dom.extResultOverlay.classList.add('hidden');
+      dom.extBlockedOverlay.classList.add('hidden');
       dom.handoffOverlay.classList.add('hidden');
       beginMatch(mapId || 'classic');
     },

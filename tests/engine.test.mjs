@@ -15,11 +15,12 @@ function load() {
   const context = vm.createContext({ window, console, Math });
   vm.runInContext(fs.readFileSync(path.join(root, 'web/js/maps.js'), 'utf8'), context);
   vm.runInContext(fs.readFileSync(path.join(root, 'web/js/engine.js'), 'utf8'), context);
+  vm.runInContext(fs.readFileSync(path.join(root, 'web/js/extensions.js'), 'utf8'), context);
   vm.runInContext(fs.readFileSync(path.join(root, 'web/js/bot.js'), 'utf8'), context);
-  return { E: window.VIPEngine, Bot: window.VIPBot, Maps: window.VIPMaps };
+  return { E: window.VIPEngine, Bot: window.VIPBot, Maps: window.VIPMaps, X: window.VIPExtensions };
 }
 
-const { E, Bot } = load();
+const { E, Bot, X } = load();
 
 function j(v) { return JSON.stringify(v); }
 
@@ -792,3 +793,455 @@ test('CPU armies push out of their wing on the Four-Player map', () => {
 function boardRows(state, team) {
   return state.pieces.filter(p => p.team === team && p.location === 'board' && p.type !== 'vip').map(p => p.row);
 }
+
+test('extensions need six back-row squares; only Flag is short', () => {
+  const expect = {
+    classic: { allowed: true, min: 6 },
+    flag: { allowed: false, min: 5 },
+    maze: { allowed: true, min: 8 },
+    lava: { allowed: true, min: 8 },
+    volcano: { allowed: true, min: 7 },
+    portal: { allowed: true, min: 7 },
+    underground: { allowed: true, min: 6 },
+    four: { allowed: true, min: 6 },
+  };
+  for (const id of E.MAP_IDS) {
+    const info = E.extensionAvailability(id);
+    assert.equal(info.allowed, expect[id].allowed, id);
+    assert.equal(info.min, expect[id].min, id);
+    Object.values(info.byTeam).forEach(n => {
+      if (info.allowed) assert.ok(n >= 6, id);
+      else assert.ok(n < 6, id);
+    });
+  }
+  const forced = E.createMatch('flag', 'human', {
+    extensionsEnabled: true,
+    picks: { south: 'archer', north: 'warrior' },
+  });
+  assert.equal(forced.extensionsEnabled, false);
+  assert.equal(forced.pieces.length, 10);
+});
+
+test('extensions vote is on only when both say yes; CPU vote varies', () => {
+  assert.equal(E.resolveExtensionsVote(true, true).extensionsEnabled, true);
+  assert.equal(E.resolveExtensionsVote('yes', 'yes').extensionsEnabled, true);
+  assert.equal(E.resolveExtensionsVote(true, false).extensionsEnabled, false);
+  assert.equal(E.resolveExtensionsVote(false, true).extensionsEnabled, false);
+  assert.equal(E.resolveExtensionsVote(false, false).extensionsEnabled, false);
+  assert.equal(E.resolveExtensionsVote(true, false).votes[0], true);
+  assert.equal(E.resolveExtensionsVote(true, false).votes[1], false);
+
+  assert.equal(E.cpuExtensionsVote(0), true);
+  assert.equal(E.cpuExtensionsVote(0.49), true);
+  assert.equal(E.cpuExtensionsVote(0.5), false);
+  assert.equal(E.cpuExtensionsVote(0.99), false);
+  const seen = new Set();
+  for (let i = 0; i < 40; i++) seen.add(E.cpuExtensionsVote(Math.random()));
+  assert.ok(seen.has(true));
+  assert.ok(seen.has(false));
+});
+
+test('each player adds one extension; CPU picks vary; six pieces set up', () => {
+  const grid = new Set();
+  for (let i = 0; i < 4; i++) grid.add(E.cpuExtensionPick((i + 0.01) / 4));
+  assert.equal(grid.size, 4);
+  const randomPicks = new Set();
+  for (let i = 0; i < 80; i++) randomPicks.add(E.cpuExtensionPick(Math.random()));
+  assert.ok(randomPicks.size >= 2);
+
+  const duo = E.createMatch('classic', 'human', {
+    extensionsEnabled: true,
+    picks: { south: 'archer', north: 'item-finder' },
+  });
+  assert.equal(duo.extensionsEnabled, true);
+  assert.equal(duo.pieces.filter(p => p.team === 'south').length, 6);
+  assert.equal(duo.pieces.filter(p => p.team === 'north').length, 6);
+  assert.equal(piece(duo, 'south-archer-ext').bulletsRemaining, 2);
+  assert.equal(piece(duo, 'north-item-finder-ext').itemUsed, null);
+  for (const team of ['south', 'north']) {
+    const used = new Set();
+    for (const p of duo.pieces.filter(x => x.team === team)) {
+      const opts = E.legalSetupSquares(duo, team, p.type).filter(s => !used.has(s.col + ',' + s.row));
+      assert.ok(opts.length > 0, team + ' ' + p.type);
+      put(duo, p.id, opts[0].col, opts[0].row);
+      used.add(opts[0].col + ',' + opts[0].row);
+    }
+    assert.equal(duo.pieces.filter(p => p.team === team && p.location === 'board').length, 6);
+  }
+
+  const four = E.createMatch('four', 'bot', {
+    extensionsEnabled: true,
+    picks: { south: 'archer', north: 'warrior', west: 'item-finder', east: 'magic-woman' },
+  });
+  assert.equal(four.pieces.length, 24);
+  assert.equal(j(four.extensionPicks), j({
+    south: 'archer', north: 'warrior', west: 'item-finder', east: 'magic-woman',
+  }));
+  assert.equal(j(four.cpuTeams), j(['north', 'west', 'east']));
+});
+
+function extMatch(picks) {
+  return E.createMatch('classic', 'human', { extensionsEnabled: true, picks: picks });
+}
+
+test('warrior is −3 move and +3 attack; war horn stacks on teammates only', () => {
+  assert.equal(E.movementModifier('warrior'), -3);
+  assert.equal(E.computeAllowance('warrior', 1), 0);
+  assert.equal(E.computeAllowance('warrior', 3), 0);
+  assert.equal(E.computeAllowance('warrior', 4), 1);
+  assert.equal(E.computeAllowance('warrior', 6), 3);
+
+  const state = extMatch({ south: 'warrior', north: 'warrior' });
+  const south = put(state, 'south-warrior-ext', 4, 2);
+  const north = put(state, 'north-warrior-ext', 4, 9);
+  assert.equal(E.attackModifier(south, state), 3);
+  assert.equal(E.attackModifier(north, state), 3);
+  const scores = E.computeFightScores(south, north, 2, 2, state);
+  assert.equal(scores.attackerMod, 3);
+  assert.equal(scores.defenderMod, 3);
+  assert.equal(scores.attackerScore, 5);
+  assert.equal(scores.defenderScore, 5);
+
+  state.warHorns.push({ sourceId: 'south-item', team: 'south' });
+  assert.equal(E.computeAllowance('warrior', 4, south, state), 2);
+  assert.equal(E.computeAllowance('warrior', 3, south, state), 1);
+  assert.equal(E.movementModifier('warrior', north, state), -3);
+  assert.equal(E.computeAllowance('warrior', 4, north, state), 1);
+});
+
+test('archer fires at most one of two arrows, then moves like a normal piece', () => {
+  const state = extMatch({ south: 'archer', north: 'normal' });
+  const archer = put(state, 'south-archer-ext', 4, 2);
+  const foe = put(state, 'north-normal-3', 4, 5);
+  const open = E.archerTargets(state, archer);
+  assert.equal(open.range, 3);
+  assert.ok(open.targets.some(t => t.enemy.id === foe.id));
+
+  const tooFar = put(state, 'north-normal-4', 4, 6);
+  const far = E.archerTargets(state, archer);
+  assert.ok(!far.targets.some(t => t.enemy.id === tooFar.id));
+  tooFar.location = 'unplaced';
+
+  const first = E.resolveArcherShot(state, archer, foe, 1, null);
+  assert.equal(first.result, 'miss');
+  assert.equal(first.turnEnds, true);
+  assert.equal(archer.bulletsRemaining, 1);
+  assert.equal(foe.location, 'board');
+  assert.equal(archer.col, 4);
+  const capped = E.resolveArcherShot(state, archer, foe, 6, 6);
+  assert.equal(capped.ok, false);
+  assert.equal(capped.reason, 'cap');
+  assert.equal(archer.bulletsRemaining, 1);
+
+  X.prepareTurn(state, 'south');
+  const second = E.resolveArcherShot(state, archer, foe, 2, null);
+  assert.equal(second.result, 'miss');
+  assert.equal(archer.bulletsRemaining, 0);
+  assert.equal(E.canArcherFire(archer), false);
+  const third = E.resolveArcherShot(state, archer, foe, 6, 6);
+  assert.equal(third.reason, 'empty');
+  assert.equal(E.movementModifier('archer', archer, state), 0);
+  assert.equal(E.attackModifier(archer, state), 0);
+  assert.equal(E.computeAllowance('archer', 4, archer, state), 4);
+});
+
+test('archer hit table: miss ends the turn, hit kills, jails, or saves', () => {
+  function shot(aim, armor, vip) {
+    const state = extMatch({ south: 'archer', north: 'warrior' });
+    const archer = put(state, 'south-archer-ext', 3, 2);
+    const id = vip ? 'north-vip-0' : 'north-normal-3';
+    const foe = put(state, id, 3, 5);
+    const res = E.resolveArcherShot(state, archer, foe, aim, armor);
+    return { state, archer, foe, res };
+  }
+  [1, 2, 3].forEach(aim => {
+    const { res, foe, archer } = shot(aim, 1, false);
+    assert.equal(res.result, 'miss', 'aim ' + aim);
+    assert.equal(res.turnEnds, true);
+    assert.equal(foe.location, 'board');
+    assert.equal(archer.bulletsRemaining, 1);
+  });
+  [4, 5, 6].forEach(aim => {
+    [1, 2].forEach(armor => {
+      const { res, foe, state } = shot(aim, armor, false);
+      assert.equal(res.result, 'killed', aim + '/' + armor);
+      assert.equal(res.turnEnds, false);
+      assert.equal(foe.location, 'dead');
+      assert.notEqual(state.phase, 'gameover');
+    });
+    [3, 4, 5].forEach(armor => {
+      const { res, foe } = shot(aim, armor, false);
+      assert.equal(res.result, 'jail', aim + '/' + armor);
+      assert.equal(foe.location, 'jail');
+      assert.equal(res.turnEnds, false);
+    });
+    const saved = shot(aim, 6, false);
+    assert.equal(saved.res.result, 'armor');
+    assert.equal(saved.res.turnEnds, false);
+    assert.equal(saved.foe.location, 'board');
+    assert.equal(saved.foe.col, 3);
+  });
+  const vip = shot(6, 1, true);
+  assert.equal(vip.res.outcome, 'vip-captured');
+  assert.equal(vip.state.phase, 'gameover');
+  assert.equal(vip.state.winner, 'south');
+  assert.equal(vip.foe.location, 'dead');
+});
+
+test('archer range is 2 only while the archer stands in a trench', () => {
+  const state = extMatch({ south: 'archer', north: 'warrior' });
+  const archer = put(state, 'south-archer-ext', 4, 2);
+  const foe = put(state, 'north-normal-3', 4, 5);
+  const beside = put(state, 'north-normal-4', 8, 2);
+
+  state.trenches.push({ sourceId: 'other', team: 'north', col: 5, row: 2, level: 'over' });
+  assert.equal(E.archerRange(state, archer), 3);
+  assert.ok(E.archerTargets(state, archer).targets.some(t => t.enemy.id === foe.id));
+
+  state.trenches.push({ sourceId: 'path', team: 'north', col: 4, row: 3, level: 'over' });
+  assert.equal(E.archerRange(state, archer), 3);
+  assert.ok(E.archerTargets(state, archer).targets.some(t => t.enemy.id === foe.id));
+
+  state.trenches.push({ sourceId: 'under-target', team: 'north', col: 4, row: 5, level: 'over' });
+  assert.equal(E.archerRange(state, archer), 3);
+  assert.equal(X.isUnattackable(state, foe), true);
+  assert.ok(!E.archerTargets(state, archer).targets.some(t => t.enemy.id === foe.id));
+  const rejected = E.resolveArcherShot(state, archer, foe, 6, 1);
+  assert.equal(rejected.reason, 'unattackable');
+  assert.equal(archer.bulletsRemaining, 2);
+  assert.equal(foe.location, 'board');
+
+  state.trenches = state.trenches.filter(t => t.sourceId !== 'under-target');
+  state.trenches.push({ sourceId: 'archer-stands', team: 'south', col: 4, row: 2, level: 'over' });
+  assert.equal(E.archerRange(state, archer), 2);
+  assert.ok(!E.archerTargets(state, archer).targets.some(t => t.enemy.id === foe.id));
+  const near = put(state, 'north-doctor-1', 4, 4);
+  assert.ok(E.archerTargets(state, archer).targets.some(t => t.enemy.id === near.id));
+  assert.equal(E.archerRange(state, beside), 3);
+  beside.location = 'unplaced';
+});
+
+test('trench occupants and the Magic Woman cannot be attacked, shot, or captured', () => {
+  const state = extMatch({ south: 'warrior', north: 'magic-woman' });
+  const warrior = put(state, 'south-warrior-ext', 4, 3);
+  const normal = put(state, 'south-normal-3', 6, 3);
+  const woman = put(state, 'north-magic-woman-ext', 4, 4);
+  const dug = put(state, 'north-normal-3', 6, 4);
+  state.trenches.push({ sourceId: 'finder', team: 'north', col: 6, row: 4, level: 'over' });
+
+  assert.equal(X.isUnattackable(state, woman), true);
+  assert.equal(X.isUnattackable(state, dug), true);
+  assert.equal(X.isUnattackable(state, warrior), false);
+  assert.equal(E.adjacentEnemies(state, warrior.col, warrior.row, 'south', 'over', warrior).length, 0);
+  assert.equal(E.adjacentEnemies(state, normal.col, normal.row, 'south', 'over', normal).length, 0);
+
+  const melee = E.resolveFight(state, warrior, woman, 6, 1, 1);
+  assert.equal(melee.blocked, true);
+  assert.equal(woman.location, 'board');
+  assert.equal(woman.col, 4);
+  const melee2 = E.resolveFight(state, normal, dug, 6, 1, 1);
+  assert.equal(melee2.blocked, true);
+  assert.equal(dug.location, 'board');
+  assert.equal(dug.col, 6);
+
+  const archer = X.makePiece('south', 'archer');
+  state.pieces.push(archer);
+  archer.location = 'board';
+  archer.col = 2;
+  archer.row = 4;
+  const aimed = E.archerTargets(state, archer);
+  assert.ok(!aimed.targets.some(t => t.enemy.id === woman.id));
+  assert.equal(E.resolveArcherShot(state, archer, woman, 6, 1).reason, 'unattackable');
+  assert.equal(archer.bulletsRemaining, 2);
+  assert.equal(woman.location, 'board');
+  archer.col = 6;
+  archer.row = 2;
+  assert.ok(!E.archerTargets(state, archer).targets.some(t => t.enemy.id === dug.id));
+  assert.equal(E.resolveArcherShot(state, archer, dug, 6, 1).reason, 'unattackable');
+  assert.equal(dug.location, 'board');
+  assert.equal(archer.bulletsRemaining, 2);
+
+  const behind = put(state, 'north-doctor-1', 4, 6);
+  warrior.col = 8;
+  warrior.row = 3;
+  archer.col = 4;
+  archer.row = 2;
+  assert.ok(!E.archerTargets(state, archer).targets.some(t => t.enemy.id === behind.id));
+  assert.ok(!E.archerTargets(state, archer).targets.some(t => t.enemy.id === woman.id));
+
+  woman.col = 8;
+  woman.row = 8;
+  const loss = E.resolveFight(state, woman, normal, 1, 6, 6);
+  assert.equal(loss.loserOutcome, 'unattackable');
+  assert.equal(woman.location, 'board');
+  assert.equal(normal.location, 'board');
+
+});
+
+test('magic woman aura is +2 only while a teammate is adjacent', () => {
+  const state = extMatch({ south: 'magic-woman', north: 'warrior' });
+  const woman = put(state, 'south-magic-woman-ext', 4, 2);
+  const mate = put(state, 'south-normal-3', 5, 2);
+  const enemy = put(state, 'north-normal-3', 5, 3);
+  assert.equal(X.receivesAura(state, mate), true);
+  assert.equal(X.receivesAura(state, woman), false);
+  assert.equal(E.movementModifier('normal', mate, state), 2);
+  assert.equal(E.computeAllowance('normal', 3, mate, state), 5);
+  assert.equal(E.attackModifier(mate, state, enemy), 2);
+  const near = E.computeFightScores(mate, enemy, 3, 3, state);
+  assert.equal(near.attackerMod, 2);
+
+  mate.col = 8;
+  mate.row = 2;
+  assert.equal(X.receivesAura(state, mate), false);
+  assert.equal(E.attackModifier(mate, state, enemy), 0);
+  assert.equal(E.computeAllowance('normal', 3, mate, state), 3);
+  enemy.col = 4;
+  enemy.row = 3;
+  assert.equal(E.attackModifier(enemy, state, woman), 0);
+  assert.equal(E.movementModifier('normal', enemy, state), 0);
+});
+
+test('item finder locks one item for the game; shield still blocks the other two after it expires', () => {
+  const state = extMatch({ south: 'item-finder', north: 'item-finder' });
+  const finder = put(state, 'south-item-finder-ext', 3, 1);
+  const mate = put(state, 'south-normal-3', 4, 1);
+  const foeFinder = put(state, 'north-item-finder-ext', 3, 11);
+  assert.equal(j(X.legalItems(state, finder)), j(['war-horn', 'shovel', 'shield']));
+
+  const wrong = X.useItem(state, finder.id, 'shield', { targetId: foeFinder.id });
+  assert.equal(wrong.ok, false);
+  assert.equal(finder.itemUsed, null);
+
+  const horn = X.useItem(state, finder.id, 'war-horn');
+  assert.equal(horn.ok, true);
+  assert.equal(E.movementModifier('normal', mate, state), 1);
+  assert.equal(E.movementModifier('normal', foeFinder, state), 0);
+  assert.equal(X.useItem(state, finder.id, 'shovel').reason, 'locked');
+  assert.equal(X.useItem(state, finder.id, 'shield', { targetId: mate.id }).reason, 'locked');
+  assert.equal(state.trenches.length, 0);
+
+  const again = extMatch({ south: 'item-finder', north: 'warrior' });
+  const giver = put(again, 'south-item-finder-ext', 2, 2);
+  const bearer = put(again, 'south-doctor-1', 3, 2);
+  const foe = put(again, 'north-warrior-ext', 3, 3);
+  assert.equal(X.useItem(again, giver.id, 'shield', { targetId: bearer.id }).ok, true);
+  assert.equal(bearer.shield.turnsRemaining, 5);
+  const penalised = E.computeFightScores(foe, bearer, 3, 3, again);
+  assert.equal(penalised.attackerMod, 2);
+  const saved = E.resolveFight(again, foe, bearer, 6, 1, 1, 6);
+  assert.equal(saved.loserOutcome, 'shield-save');
+  assert.equal(bearer.location, 'board');
+  const lost = E.resolveFight(again, foe, bearer, 6, 1, 1, 2);
+  assert.equal(lost.loserOutcome, 'killed');
+  assert.equal(bearer.location, 'dead');
+
+  const timed = extMatch({ south: 'item-finder', north: 'normal' });
+  const giver2 = put(timed, 'south-item-finder-ext', 2, 2);
+  const bearer2 = put(timed, 'south-normal-3', 4, 2);
+  X.useItem(timed, giver2.id, 'shield', { targetId: bearer2.id });
+  for (let i = 0; i < 4; i++) X.tickEndOfTurn(timed, 'south');
+  assert.equal(bearer2.shield.turnsRemaining, 1);
+  X.tickEndOfTurn(timed, 'south');
+  assert.equal(bearer2.shield, null);
+  assert.equal(X.useItem(timed, giver2.id, 'war-horn').reason, 'locked');
+  assert.equal(X.useItem(timed, giver2.id, 'shovel').reason, 'locked');
+  assert.equal(X.legalItems(timed, giver2).length, 0);
+});
+
+test('shovel digs the finder square; non-VIPs stay at most 3 turns; VIPs cannot enter', () => {
+  const state = extMatch({ south: 'item-finder', north: 'warrior' });
+  const finder = put(state, 'south-item-finder-ext', 4, 2);
+  finder.location = 'unplaced';
+  assert.equal(X.useItem(state, finder.id, 'shovel').ok, false);
+  finder.location = 'board';
+  assert.equal(X.useItem(state, finder.id, 'shovel').ok, true);
+  assert.equal(state.trenches.length, 1);
+  assert.equal(state.trenches[0].col, 4);
+  assert.equal(state.trenches[0].row, 2);
+  assert.equal(finder.itemUsed, 'shovel');
+
+  const guest = put(state, 'north-normal-3', 4, 3);
+  guest.col = 4;
+  guest.row = 2;
+  finder.col = 5;
+  finder.row = 2;
+  assert.equal(X.mustLeaveTrench(state, guest), false);
+  X.tickEndOfTurn(state, 'north');
+  X.tickEndOfTurn(state, 'north');
+  assert.equal(guest.trenchTurns, 2);
+  assert.equal(X.mustLeaveTrench(state, guest), false);
+  X.tickEndOfTurn(state, 'north');
+  assert.equal(guest.trenchTurns, 3);
+  assert.equal(X.mustLeaveTrench(state, guest), true);
+
+  guest.col = 6;
+  guest.row = 2;
+  const vip = put(state, 'south-vip-0', 4, 4);
+  const reach = E.computeReachableSquares(state, vip, 2);
+  assert.ok(!reachableHas(reach, 4, 2));
+  const walker = put(state, 'south-normal-4', 2, 2);
+  const walk = E.computeReachableSquares(state, walker, 3);
+  assert.ok(reachableHas(walk, 4, 2));
+});
+
+test('killing an item finder ends only that finder\'s horn, trench, and shield', () => {
+  const state = extMatch({ south: 'item-finder', north: 'item-finder' });
+  const south = put(state, 'south-item-finder-ext', 3, 2);
+  const north = put(state, 'north-item-finder-ext', 3, 10);
+  const southMate = put(state, 'south-normal-3', 4, 2);
+  const northMate = put(state, 'north-normal-3', 4, 10);
+  X.useItem(state, south.id, 'shovel');
+  south.col = 5;
+  south.row = 2;
+  X.useItem(state, north.id, 'war-horn');
+  northMate.shield = null;
+  const shieldState = extMatch({ south: 'item-finder', north: 'item-finder' });
+  const south2 = put(shieldState, 'south-item-finder-ext', 2, 2);
+  const north2 = put(shieldState, 'north-item-finder-ext', 2, 10);
+  const bearer = put(shieldState, 'south-doctor-1', 3, 2);
+  const northBearer = put(shieldState, 'north-doctor-1', 3, 10);
+  X.useItem(shieldState, south2.id, 'shield', { targetId: bearer.id });
+  X.useItem(shieldState, north2.id, 'shield', { targetId: northBearer.id });
+
+  const slayer = put(state, 'north-normal-4', 5, 3);
+  const killed = E.resolveFight(state, slayer, south, 6, 1, 1);
+  assert.equal(killed.loserOutcome, 'killed');
+  assert.equal(south.location, 'dead');
+  assert.equal(state.trenches.length, 0);
+  assert.equal(state.warHorns.length, 1);
+  assert.equal(state.warHorns[0].team, 'north');
+  assert.equal(E.movementModifier('normal', northMate, state), 1);
+  assert.equal(E.movementModifier('normal', southMate, state), 0);
+
+  const arrow = X.makePiece('north', 'archer');
+  shieldState.pieces.push(arrow);
+  arrow.location = 'board';
+  arrow.col = 4;
+  arrow.row = 5;
+  south2.col = 4;
+  south2.row = 2;
+  const shot = E.resolveArcherShot(shieldState, arrow, south2, 6, 1);
+  assert.equal(shot.result, 'killed');
+  assert.equal(bearer.shield, null);
+  assert.ok(northBearer.shield);
+  assert.equal(northBearer.shield.turnsRemaining, 5);
+
+  const buried = extMatch({ south: 'item-finder', north: 'archer' });
+  const digger = put(buried, 'south-item-finder-ext', 4, 2);
+  X.useItem(buried, digger.id, 'shovel');
+  assert.equal(buried.trenches.length, 1);
+  const erupted = E.applyVolcano(buried, digger, 6);
+  assert.equal(erupted.died, true);
+  assert.equal(buried.trenches.length, 0);
+
+  const jailed = extMatch({ south: 'item-finder', north: 'archer' });
+  const prisoner = put(jailed, 'south-item-finder-ext', 4, 4);
+  X.useItem(jailed, prisoner.id, 'shovel');
+  prisoner.col = 4;
+  prisoner.row = 5;
+  const bow = put(jailed, 'north-archer-ext', 4, 8);
+  const sent = E.resolveArcherShot(jailed, bow, prisoner, 5, 4);
+  assert.equal(sent.result, 'jail');
+  assert.equal(jailed.trenches.length, 1);
+});
