@@ -431,6 +431,8 @@
       if (getPieceAt(state, dest.col, dest.row, dest.level)) return null;
       return {
         col: dest.col, row: dest.row, level: dest.level, teleported: true,
+        // A ladder spends the step and ends the turn. A portal does not.
+        endsMove: link.kind === 'ladder',
         via: { col: nc, row: nr, level, transit: true },
       };
     }
@@ -466,7 +468,8 @@
   // When several paths fit, the one that steps on the fewest orange squares
   // (lava or volcano) is kept, and the shorter of those wins. An orange-free
   // path is therefore chosen whenever one exists inside the allowance.
-  // Movement still stops on lava, an assault entrance, or adjacency to an enemy.
+  // Movement still stops on lava, an assault entrance, a ladder crossing,
+  // or adjacency to an enemy.
   function exploreMoves(state, piece, allowance) {
     const map = mapOf(state);
     const start = { col: piece.col, row: piece.row, level: piece.level || 'over' };
@@ -492,7 +495,7 @@
           col: node.col, row: node.row, level: node.level, location: 'board',
         };
         const enemies = node.assault ? [true] : adjacentEnemies(state, node.col, node.row, piece.team, node.level, viewer);
-        if (node.lava || node.assault || enemies.length > 0) continue;
+        if (node.lava || node.assault || node.endsMove || enemies.length > 0) continue;
       }
 
       for (const [dc, dr] of NEIGHBOR_ORDER) {
@@ -512,6 +515,7 @@
           col: landed.col, row: landed.row, level: landed.level,
           cost, hazard, lava, volcano,
           assault: landed.assault || null,
+          endsMove: !!landed.endsMove,
           via: landed.via || null,
           parentKey: key,
         };
@@ -531,6 +535,7 @@
         col: n.col, row: n.row, level: n.level, cost: n.cost,
         hazard: n.hazard, lava: !!n.lava, volcano: !!n.volcano,
         assault: n.assault || null,
+        endsMove: !!n.endsMove,
       });
     }
     return reachable;
