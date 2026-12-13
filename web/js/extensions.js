@@ -2,7 +2,10 @@
 //
 // A map allows extensions only when every team has at least 6 playable
 // back-row squares (see VIPEngine.extensionAvailability). Both players must
-// vote Yes. Each player then adds exactly one extension piece.
+// vote Yes. Each player then adds exactly one extension piece. The four
+// pieces are unique: if several players choose the same one, a random
+// tie-break keeps a single winner and everyone else chooses again from
+// the pieces still unclaimed.
 //
 // Piece rules (gameplay):
 //   Archer       — 2 arrows for the whole game, at most 1 per turn. May fire
@@ -140,10 +143,195 @@
     return r < 0.5;
   }
 
+  function extensionIds() {
+    return PIECES.map(p => p.id);
+  }
+
+  function unclaimedExtensionIds(claimed) {
+    const taken = claimed || {};
+    return extensionIds().filter(id => !taken[id]);
+  }
+
+  function unitRandom(random01) {
+    if (typeof random01 === 'function') return random01();
+    if (typeof random01 === 'number') return random01;
+    return Math.random();
+  }
+
+  function cpuExtensionPickFrom(available, random01) {
+    const pool = (available && available.length) ? available : extensionIds();
+    const r = unitRandom(random01);
+    const i = Math.min(pool.length - 1, Math.max(0, Math.floor(r * pool.length)));
+    return pool[i];
+  }
+
   function cpuExtensionPick(random01) {
-    const r = typeof random01 === 'number' ? random01 : Math.random();
-    const i = Math.min(PIECES.length - 1, Math.floor(r * PIECES.length));
-    return PIECES[i].id;
+    return cpuExtensionPickFrom(extensionIds(), random01);
+  }
+
+  function joinNames(names) {
+    if (names.length <= 1) return names[0] || '';
+    if (names.length === 2) return names[0] + ' and ' + names[1];
+    return names.slice(0, -1).join(', ') + ', and ' + names[names.length - 1];
+  }
+
+  // One simultaneous round. `random01` is a unit interval or a function
+  // that returns one; each contested piece consumes a single draw, in
+  // catalog order. Contenders are ordered by `options.teams`.
+  // Already-claimed pieces (options.priorClaimed, piece id -> team) are
+  // illegal to take and stay with their owner.
+  function resolveExtensionRound(picks, random01, options) {
+    const opts = options || {};
+    const source = picks || {};
+    const teams = opts.teams || Object.keys(source);
+    const prior = Object.assign({}, opts.priorClaimed || {});
+    const seated = {};
+    Object.keys(prior).forEach(piece => { seated[prior[piece]] = piece; });
+
+    const illegal = [];
+    const groups = {};
+    teams.forEach(team => {
+      if (seated[team]) return;
+      if (!Object.prototype.hasOwnProperty.call(source, team)) return;
+      const piece = source[team];
+      if (!pieceById(piece)) {
+        illegal.push({ team: team, piece: piece, reason: 'unknown' });
+        return;
+      }
+      if (prior[piece]) {
+        illegal.push({ team: team, piece: piece, reason: 'claimed', owner: prior[piece] });
+        return;
+      }
+      if (!groups[piece]) groups[piece] = [];
+      groups[piece].push(team);
+    });
+
+    const claimed = Object.assign({}, prior);
+    const kept = {};
+    const collisions = [];
+    const losers = [];
+
+    extensionIds().forEach(piece => {
+      const contenders = groups[piece];
+      if (!contenders || !contenders.length) return;
+      if (contenders.length === 1) {
+        claimed[piece] = contenders[0];
+        kept[contenders[0]] = piece;
+        return;
+      }
+      const idx = Math.min(
+        contenders.length - 1,
+        Math.max(0, Math.floor(unitRandom(random01) * contenders.length))
+      );
+      const winner = contenders[idx];
+      claimed[piece] = winner;
+      kept[winner] = piece;
+      const lost = contenders.filter(t => t !== winner);
+      collisions.push({
+        piece: piece,
+        contenders: contenders.slice(),
+        winner: winner,
+        losers: lost,
+      });
+      lost.forEach(t => losers.push(t));
+    });
+
+    illegal.forEach(item => {
+      if (losers.indexOf(item.team) < 0 && !kept[item.team]) losers.push(item.team);
+    });
+
+    const needsRepick = teams.filter(t => losers.indexOf(t) >= 0);
+    const available = unclaimedExtensionIds(claimed);
+    return {
+      kept: kept,
+      claimed: claimed,
+      collisions: collisions,
+      illegal: illegal,
+      needsRepick: needsRepick,
+      available: available,
+      done: needsRepick.length === 0,
+    };
+  }
+
+  function describeExtensionTieBreak(round, nameOf) {
+    const name = nameOf || function (team) { return team; };
+    if (!round || !round.collisions || !round.collisions.length) return '';
+    const parts = round.collisions.map(c => {
+      const piece = pieceById(c.piece);
+      return name(c.winner) + ' keeps ' + (piece ? piece.name : c.piece);
+    });
+    let msg = 'Tie-break: ' + parts.join('. ') + '.';
+    const who = (round.needsRepick || []).map(name);
+    if (who.length === 1) msg += ' ' + who[0] + ' must choose a different piece.';
+    else if (who.length > 1) msg += ' ' + joinNames(who) + ' must each choose a different piece.';
+    const open = (round.available || []).map(id => {
+      const piece = pieceById(id);
+      return piece ? piece.name : id;
+    });
+    if (open.length) msg += ' Still open: ' + open.join(', ') + '.';
+    return msg;
+  }
+
+  // Repeat tie-breaks until every team holds a distinct piece.
+  // options.rng: function returning a unit interval (or Math.random).
+  // options.isCpu(team): CPU losers draw from the pieces still open.
+  // options.repick(team, available, round): human losers. Returning a
+  // claimed or unknown id stops the resolution and reports `blocked`.
+  function resolveExtensionSelection(options) {
+    const opts = options || {};
+    const teams = (opts.teams || []).slice();
+    const rng = typeof opts.rng === 'function' ? opts.rng : Math.random;
+    const isCpu = opts.isCpu || function () { return false; };
+    const repick = opts.repick;
+    let priorClaimed = {};
+    const assignments = {};
+    const rounds = [];
+    let current = {};
+    teams.forEach(team => { current[team] = opts.picks[team]; });
+
+    const maxRounds = teams.length + 3;
+    for (let n = 0; n < maxRounds; n++) {
+      const round = resolveExtensionRound(current, rng, { teams: teams, priorClaimed: priorClaimed });
+      rounds.push({
+        picks: Object.assign({}, current),
+        kept: round.kept,
+        claimed: round.claimed,
+        collisions: round.collisions,
+        illegal: round.illegal,
+        needsRepick: round.needsRepick,
+        available: round.available,
+      });
+      Object.keys(round.kept).forEach(team => { assignments[team] = round.kept[team]; });
+      priorClaimed = round.claimed;
+      if (!round.needsRepick.length) {
+        return { assignments: assignments, rounds: rounds, claimed: priorClaimed, done: true };
+      }
+      const available = round.available.slice();
+      const next = {};
+      for (let i = 0; i < round.needsRepick.length; i++) {
+        const team = round.needsRepick[i];
+        let choice = null;
+        if (isCpu(team)) choice = cpuExtensionPickFrom(available, rng);
+        else if (typeof repick === 'function') choice = repick(team, available.slice(), round);
+        if (!choice || available.indexOf(choice) < 0) {
+          return {
+            assignments: assignments,
+            rounds: rounds,
+            claimed: priorClaimed,
+            done: false,
+            blocked: {
+              team: team,
+              choice: choice,
+              available: available.slice(),
+              reason: choice ? 'claimed-or-invalid' : 'needs-human',
+            },
+          };
+        }
+        next[team] = choice;
+      }
+      current = next;
+    }
+    return { assignments: assignments, rounds: rounds, claimed: priorClaimed, done: false };
   }
 
   function isTrenchAt(state, col, row, level) {
@@ -294,6 +482,8 @@
     PIECES, ITEMS,
     pieceById, itemById, makePiece,
     resolveExtensionsVote, cpuExtensionsVote, cpuExtensionPick,
+    cpuExtensionPickFrom, unclaimedExtensionIds,
+    resolveExtensionRound, resolveExtensionSelection, describeExtensionTieBreak,
     isTrenchAt, isUnattackable, shooterInTrench,
     movementBonus, attackAura, receivesAura, hasActiveShield,
     legalItems, useItem, mustLeaveTrench,
@@ -306,6 +496,11 @@
     global.VIPEngine.resolveExtensionsVote = resolveExtensionsVote;
     global.VIPEngine.cpuExtensionsVote = cpuExtensionsVote;
     global.VIPEngine.cpuExtensionPick = cpuExtensionPick;
+    global.VIPEngine.cpuExtensionPickFrom = cpuExtensionPickFrom;
+    global.VIPEngine.unclaimedExtensionIds = unclaimedExtensionIds;
+    global.VIPEngine.resolveExtensionRound = resolveExtensionRound;
+    global.VIPEngine.resolveExtensionSelection = resolveExtensionSelection;
+    global.VIPEngine.describeExtensionTieBreak = describeExtensionTieBreak;
     global.VIPEngine.EXTENSIONS = PIECES;
     global.VIPEngine.extensionById = pieceById;
     global.VIPEngine.ITEMS = ITEMS;
