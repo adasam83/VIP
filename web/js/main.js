@@ -215,9 +215,29 @@
     return '';
   }
 
-  const PHOENIX = '<svg viewBox="0 0 80 64" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
-    '<path d="M40 60c-10-6-16-16-14-28 3-1 7 2 8 6 1-12-4-22-14-30 12 6 18 16 18 26 5-10 7-20 3-28 10 12 12 26 6 36 7-2 14-10 18-10-5 10-10 16-18 20 10 1 16-4 20-12-8 12-18 18-27 20z" fill="#e85d04" stroke="#3b1206" stroke-width="2" stroke-linejoin="round"/>' +
-    '<circle cx="48" cy="28" r="2.2" fill="#3b1206"/></svg>';
+  // Flat cartoon centerpiece for the Volcano map. Sits on columns 4–5,
+  // rows 6–7 (the center 2×2 of volcano squares). Solid fills only.
+  const VOLCANO = '<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
+    '<g stroke="#4a2618" stroke-width="3" stroke-linejoin="round" stroke-linecap="round">' +
+      '<path fill="#fff6ea" d="M28 22 C26 12 38 6 46 12 C50 4 64 2 70 10 C78 4 90 8 90 16 C100 18 100 28 90 32 C84 36 74 32 68 28 C62 34 48 36 42 30 C34 34 24 30 28 22 Z"/>' +
+      '<path fill="#e07848" d="M8 104 C6 90 14 66 28 50 C36 40 42 36 48 34 L72 34 C78 36 84 40 92 50 C106 66 114 90 112 104 C110 116 94 118 60 118 C26 118 10 116 8 104 Z"/>' +
+      '<path fill="#ff4e1c" d="M32 46 C30 46 22 56 24 66 C25 72 34 72 36 66 C38 58 36 46 32 46 Z"/>' +
+      '<path fill="#ff4e1c" d="M88 46 C92 48 100 58 96 68 C94 74 84 72 84 64 C82 54 84 46 88 46 Z"/>' +
+      '<path fill="#ff4e1c" d="M56 42 C54 42 52 52 54 60 C55 66 65 66 66 60 C68 52 66 42 62 42 Z"/>' +
+      '<ellipse cx="60" cy="36" rx="20" ry="9" fill="#9a4030"/>' +
+      '<ellipse cx="60" cy="36" rx="13" ry="5.4" fill="#ff4e1c" stroke="none"/>' +
+      '<ellipse cx="55" cy="35.2" rx="5.5" ry="2.5" fill="#ffc83d" stroke="none"/>' +
+      '<circle cx="67" cy="34.6" r="2.2" fill="#ffe9a0" stroke="none"/>' +
+      '<ellipse cx="46" cy="76" rx="7.2" ry="8.4" fill="#fffdf8"/>' +
+      '<ellipse cx="74" cy="76" rx="7.2" ry="8.4" fill="#fffdf8"/>' +
+      '<circle cx="47.5" cy="77.6" r="3.2" fill="#3a2216" stroke="none"/>' +
+      '<circle cx="75.5" cy="77.6" r="3.2" fill="#3a2216" stroke="none"/>' +
+      '<circle cx="49" cy="76" r="1.3" fill="#fffdf8" stroke="none"/>' +
+      '<circle cx="77" cy="76" r="1.3" fill="#fffdf8" stroke="none"/>' +
+      '<path d="M48 90 Q60 100 72 90" fill="none"/>' +
+      '<ellipse cx="34" cy="84" rx="5" ry="3" fill="#ff9d88" stroke="none"/>' +
+      '<ellipse cx="86" cy="84" rx="5" ry="3" fill="#ff9d88" stroke="none"/>' +
+    '</g></svg>';
 
   // ---------------- board build ----------------
   const squareEls = new Map();
@@ -315,7 +335,7 @@
       if (map.id === 'volcano' && level === 'over') {
         const emblem = document.createElement('div');
         emblem.className = 'emblem';
-        emblem.innerHTML = PHOENIX;
+        emblem.innerHTML = VOLCANO;
         emblem.title = 'Volcano';
         frame.appendChild(emblem);
       }
