@@ -252,6 +252,26 @@ html, body {
   background: rgba(255, 90, 90, 0.55);
   box-shadow: 0 0 0 2px rgba(255,90,90,0.9);
 }
+/* Archer shot range: the movement dot, a step grayer, so a shot
+   reads apart from a move. Enemy squares keep a target ring. */
+.square.attack-range::after {
+  content: '';
+  position: absolute;
+  inset: 12%;
+  border-radius: 50%;
+  background: rgba(214, 206, 176, 0.62);
+  box-shadow: 0 0 0 2px rgba(168, 160, 136, 0.9);
+  animation: pulse 1.1s ease-in-out infinite;
+}
+.square.attack-range { cursor: pointer; }
+.square.attack-range.fight-target::after {
+  background: rgba(196, 104, 104, 0.62);
+  box-shadow: 0 0 0 2px rgba(160, 78, 78, 0.95);
+}
+.token.shot-target {
+  cursor: pointer;
+  filter: drop-shadow(0 0 5px rgba(150, 70, 70, 0.95)) drop-shadow(0 2px 3px rgba(0,0,0,0.5));
+}
 .square.placement-legal {
   cursor: pointer;
   box-shadow: inset 0 0 0 3px rgba(255,224,130,0.85);

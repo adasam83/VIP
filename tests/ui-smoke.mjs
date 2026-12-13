@@ -409,6 +409,152 @@ try {
   assert.equal(await page.evaluate(() => window.__VIP_DEBUG__.state.turn), 'south');
   await page.click('#endTurnBtn');
   await page.waitForFunction(() => window.__VIP_DEBUG__.state.turn === 'north' && window.__VIP_DEBUG__.ui.mode === 'select-piece');
+
+  // Archer: gray straight-line range on select, cleared on deselect or another piece.
+  errors.length = 0;
+  await page.evaluate(() => window.__VIP_DEBUG__.startSkirmish({
+    pieces: [
+      { id: 'south-archer-ext', col: 4, row: 2 },
+      { id: 'south-normal-3', col: 2, row: 1 },
+      { id: 'north-normal-3', col: 4, row: 5 },
+      { id: 'north-doctor-1', col: 7, row: 2 },
+      { id: 'north-sneaker-2', col: 7, row: 5 },
+      { id: 'north-normal-4', col: 6, row: 3 },
+      { id: 'north-vip-0', col: 8, row: 2 },
+    ],
+  }));
+  await page.waitForSelector('[data-piece-id="south-archer-ext"]');
+  assert.equal(await page.$$eval('.square.attack-range', els => els.length), 0);
+
+  const spread = await page.evaluate(() => {
+    function paint(selector) {
+      for (const sheet of document.styleSheets) {
+        for (const rule of sheet.cssRules) {
+          if (rule.selectorText === selector) return rule.style.backgroundColor;
+        }
+      }
+      return '';
+    }
+    function chroma(color) {
+      const m = color.match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/);
+      if (!m) return null;
+      const rgb = [Number(m[1]), Number(m[2]), Number(m[3])];
+      const max = Math.max(...rgb);
+      const min = Math.min(...rgb);
+      return (max - min) / (max || 1);
+    }
+    return {
+      move: paint('.square.reachable::after'),
+      shot: paint('.square.attack-range::after'),
+      moveChroma: chroma(paint('.square.reachable::after')),
+      shotChroma: chroma(paint('.square.attack-range::after')),
+    };
+  });
+  assert.ok(spread.moveChroma > spread.shotChroma, 'attack range is grayer than movement range: ' + JSON.stringify(spread));
+
+  await page.click('[data-piece-id="south-archer-ext"]');
+  await page.waitForSelector('.square.attack-range');
+  const shown = await page.evaluate(() => {
+    const cells = Array.from(document.querySelectorAll('.square.attack-range')).map(el => ({
+      col: Number(el.dataset.col),
+      row: Number(el.dataset.row),
+      fight: el.classList.contains('fight-target'),
+    }));
+    const info = window.__VIP_DEBUG__.E.archerTargets(
+      window.__VIP_DEBUG__.state,
+      window.__VIP_DEBUG__.state.pieces.find(p => p.id === 'south-archer-ext'),
+    );
+    return {
+      cells,
+      rays: info.rays.map(r => r.squares.map(s => s.col + ',' + s.row)),
+      targets: info.targets.map(t => t.col + ',' + t.row),
+      reachable: document.querySelectorAll('.square.reachable').length,
+      mode: window.__VIP_DEBUG__.ui.mode,
+    };
+  });
+  assert.equal(shown.mode, 'archer-choice');
+  assert.equal(shown.reachable, 0, 'shot range does not use the movement highlight');
+  const marked = new Set(shown.cells.map(c => c.col + ',' + c.row));
+  const expected = new Set(shown.rays.flat());
+  assert.deepEqual(marked, expected);
+  assert.ok(marked.has('4,5') && marked.has('7,2') && marked.has('7,5'));
+  assert.ok(!marked.has('6,3'), 'L-shaped square is not highlighted');
+  assert.ok(!marked.has('8,2'), 'distance 4 is not highlighted');
+  assert.ok(!marked.has('5,4'), 'bent square is not highlighted');
+  for (const key of shown.targets) {
+    const cell = shown.cells.find(c => c.col + ',' + c.row === key);
+    assert.ok(cell && cell.fight, key + ' enemy square is clickable');
+  }
+  const cursor = await page.$eval('.square.attack-range.fight-target', el => getComputedStyle(el).cursor);
+  assert.equal(cursor, 'pointer');
+  assert.ok(await page.$$eval('.token.shot-target', els => els.length) >= 3);
+
+  const bulletsBefore = await page.evaluate(() => (
+    window.__VIP_DEBUG__.state.pieces.find(p => p.id === 'south-archer-ext').bulletsRemaining
+  ));
+  await page.click('[data-piece-id="north-normal-4"]');
+  await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 80)));
+  const bulletsAfterBend = await page.evaluate(() => (
+    window.__VIP_DEBUG__.state.pieces.find(p => p.id === 'south-archer-ext').bulletsRemaining
+  ));
+  assert.equal(bulletsAfterBend, bulletsBefore);
+  assert.ok(await page.$$eval('.square.attack-range', els => els.length) > 0);
+
+  await page.click('[data-piece-id="south-archer-ext"]');
+  await page.waitForFunction(() => document.querySelectorAll('.square.attack-range').length === 0);
+  const deselected = await page.evaluate(() => ({
+    mode: window.__VIP_DEBUG__.ui.mode,
+    selected: window.__VIP_DEBUG__.ui.selectedPieceId,
+  }));
+  assert.equal(deselected.mode, 'select-piece');
+  assert.equal(deselected.selected, null);
+
+  await page.click('[data-piece-id="south-archer-ext"]');
+  await page.waitForSelector('.square.attack-range');
+  await page.click('[data-piece-id="south-normal-3"]');
+  await page.waitForFunction(() => document.querySelectorAll('.square.attack-range').length === 0);
+  assert.equal(await page.evaluate(() => window.__VIP_DEBUG__.ui.mode), 'await-roll');
+  assert.equal(await page.evaluate(() => window.__VIP_DEBUG__.ui.selectedPieceId), 'south-normal-3');
+
+  await page.click('[data-piece-id="south-archer-ext"]');
+  await page.waitForSelector('.square.attack-range.fight-target');
+  await page.click('[data-piece-id="north-sneaker-2"]');
+  await page.waitForFunction(() => {
+    const ui = window.__VIP_DEBUG__.ui;
+    const archer = window.__VIP_DEBUG__.state.pieces.find(p => p.id === 'south-archer-ext');
+    const overlay = document.getElementById('fightOverlay');
+    return archer.bulletsRemaining === 1
+      && overlay.classList.contains('hidden')
+      && !ui.busy
+      && ui.mode !== 'resolving'
+      && document.querySelectorAll('.square.attack-range').length === 0;
+  });
+
+  await page.evaluate(() => window.__VIP_DEBUG__.startSkirmish({
+    pieces: [
+      { id: 'south-archer-ext', col: 4, row: 2 },
+      { id: 'north-normal-3', col: 4, row: 5 },
+      { id: 'north-doctor-1', col: 6, row: 4 },
+      { id: 'north-normal-4', col: 7, row: 5 },
+    ],
+    trenches: [{ col: 4, row: 2, team: 'south' }],
+  }));
+  await page.waitForSelector('[data-piece-id="south-archer-ext"]');
+  await page.click('[data-piece-id="south-archer-ext"]');
+  await page.waitForSelector('.square.attack-range');
+  const trenchRange = await page.evaluate(() => {
+    const keys = Array.from(document.querySelectorAll('.square.attack-range')).map(el => el.dataset.col + ',' + el.dataset.row);
+    const fights = Array.from(document.querySelectorAll('.square.attack-range.fight-target')).map(el => el.dataset.col + ',' + el.dataset.row);
+    return { keys, fights, range: window.__VIP_DEBUG__.E.archerRange(
+      window.__VIP_DEBUG__.state,
+      window.__VIP_DEBUG__.state.pieces.find(p => p.id === 'south-archer-ext'),
+    ) };
+  });
+  assert.equal(trenchRange.range, 2);
+  assert.ok(trenchRange.keys.includes('4,4'));
+  assert.ok(trenchRange.fights.includes('6,4'));
+  assert.ok(!trenchRange.keys.includes('4,5'));
+  assert.ok(!trenchRange.keys.includes('7,5'));
   assert.equal(errors.length, 0, errors.join('\n'));
 
   console.log('UI smoke passed (' + base + ')');

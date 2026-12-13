@@ -389,7 +389,7 @@
   }
 
   function clearSquareHighlights() {
-    squareEls.forEach(el => el.classList.remove('reachable', 'fight-target', 'placement-legal'));
+    squareEls.forEach(el => el.classList.remove('reachable', 'attack-range', 'fight-target', 'placement-legal'));
   }
 
   function renderMini(map, host) {
@@ -501,6 +501,7 @@
         el.style.left = rect.left;
         el.style.top = rect.top;
     el.classList.toggle('selected', piece.id === ui.selectedPieceId);
+    el.classList.toggle('shot-target', !!(ui.shotInfo && ui.shotInfo.targets.some(t => t.enemy && t.enemy.id === piece.id)));
     el.classList.toggle('forced-flag',
       !!(state.pendingForcedFight && state.pendingForcedFight.forcedPieceId === piece.id));
     el.classList.toggle('aura', !!(X && X.receivesAura(state, piece)));
@@ -1354,6 +1355,7 @@
   function enterTurnState() {
     ui.selectedPieceId = null;
     ui.reachable = [];
+    ui.shotInfo = null;
     ui.moveAllowance = null;
     ui.pendingRescue = null;
     clearSquareHighlights();
@@ -1395,21 +1397,50 @@
     dom.endTurnBtn.classList.add('hidden');
   }
 
+  function showArcherAttackRange(piece) {
+    clearSquareHighlights();
+    ui.shotInfo = E.archerTargets(state, piece);
+    ui.shotInfo.rays.forEach(ray => {
+      ray.squares.forEach(sq => {
+        const el = squareEls.get(sqKey(sq.level, sq.col, sq.row));
+        if (!el) return;
+        el.classList.add('attack-range');
+        if (sq.enemyId) el.classList.add('fight-target');
+      });
+    });
+  }
+
+  function deselectPiece() {
+    ui.selectedPieceId = null;
+    ui.shotInfo = null;
+    ui.reachable = [];
+    ui.mode = 'select-piece';
+    clearSquareHighlights();
+    hideAllActionButtons();
+    syncTokens();
+    dom.turnHint.textContent = teamLabel(state.turn) + ': choose one of your pieces to move.';
+  }
+
   function selectPiece(id) {
     ui.selectedPieceId = id;
-    syncTokens();
+    ui.shotInfo = null;
+    clearSquareHighlights();
     const piece = getPiece(id);
     if (E.canArcherFire(piece)) {
       const range = E.archerRange(state, piece);
       ui.mode = 'archer-choice';
+      showArcherAttackRange(piece);
+      syncTokens();
       dom.turnHint.textContent = describePiece(piece) + ' has ' + piece.bulletsRemaining
-        + ' arrow' + (piece.bulletsRemaining === 1 ? '' : 's') + ' left (max 1 this turn). Fire (range '
-        + range + (range === 2 ? ', trench' : '') + '), then move — or skip firing and move.';
+        + ' arrow' + (piece.bulletsRemaining === 1 ? '' : 's') + ' left (max 1 this turn). '
+        + 'Gray squares are a straight shot — horizontal, vertical, or diagonal — out to '
+        + range + (range === 2 ? ' (trench)' : '') + '. Click an enemy there to fire, or skip and move.';
       dom.fireBtn.classList.remove('hidden');
       dom.skipFireBtn.classList.remove('hidden');
       dom.rollMoveBtn.classList.add('hidden');
       return;
     }
+    syncTokens();
     promptMoveRoll(piece);
   }
 
@@ -1433,39 +1464,40 @@
   dom.skipFireBtn.addEventListener('click', () => {
     const piece = getPiece(ui.selectedPieceId);
     if (!piece) return;
+    ui.shotInfo = null;
+    clearSquareHighlights();
+    syncTokens();
     dom.fireBtn.classList.add('hidden');
     dom.skipFireBtn.classList.add('hidden');
     promptMoveRoll(piece);
   });
 
   function beginArcherAim(piece) {
-    clearSquareHighlights();
-    ui.shotInfo = E.archerTargets(state, piece);
+    showArcherAttackRange(piece);
+    syncTokens();
     ui.mode = 'choose-shot';
     dom.fireBtn.classList.add('hidden');
     dom.skipFireBtn.classList.remove('hidden');
     const range = ui.shotInfo.range;
-    ui.shotInfo.rays.forEach(ray => {
-      ray.squares.forEach(sq => {
-        const el = squareEls.get(sqKey(sq.level, sq.col, sq.row));
-        if (!el) return;
-        el.classList.add('reachable');
-        if (sq.enemyId) el.classList.add('fight-target');
-      });
-    });
     dom.turnHint.textContent = ui.shotInfo.targets.length
-      ? 'Click a highlighted square to fire (range ' + range + '). One arrow this turn. Misses (1–3) end the turn.'
-      : 'No one to shoot. Skip firing and move, or click a highlighted empty square to loose the arrow.';
+      ? 'Click a gray square to fire (straight line, range ' + range + '). One arrow this turn. Misses (1–3) end the turn.'
+      : 'No one to shoot. Skip firing and move, or click a gray square to loose the arrow.';
   }
 
   async function handleShotClick(col, row, level) {
+    if (ui.busy) return;
     const piece = getPiece(ui.selectedPieceId);
     if (!piece || !ui.shotInfo) return;
     const lv = level || 'over';
     const ray = ui.shotInfo.rays.find(r => r.squares.some(s => s.col === col && s.row === row && (s.level || 'over') === lv));
     if (!ray) return;
+    const sq = ray.squares.find(s => s.col === col && s.row === row && (s.level || 'over') === lv);
+    if (ui.mode === 'archer-choice' && !(sq && sq.enemyId)) return;
     setBusy(true);
+    ui.shotInfo = null;
     clearSquareHighlights();
+    syncTokens();
+    dom.fireBtn.classList.add('hidden');
     dom.skipFireBtn.classList.add('hidden');
     ui.mode = 'resolving';
     const shotResult = await runArcherShot(piece, ray.enemy || null);
@@ -1617,6 +1649,8 @@
   function showReachable(piece, allowance) {
     // Highlights are exactly the legal landings. A ladder arrival is included;
     // squares past that crossing are not, so leftover steps are not offered.
+    clearSquareHighlights();
+    ui.shotInfo = null;
     const reachable = E.computeReachableSquares(state, piece, allowance);
     ui.reachable = reachable;
     reachable.forEach(sq => {
@@ -2131,8 +2165,20 @@
       return;
     }
     if (ui.mode === 'setup') handleSetupTokenClick(piece);
-    else if (ui.mode === 'select-piece' || ui.mode === 'await-roll' || ui.mode === 'archer-choice') {
-      if (piece.team === state.turn && piece.location === 'board' && !isCpu(state.turn)) selectPiece(pieceId);
+    else if (ui.mode === 'select-piece' || ui.mode === 'await-roll' || ui.mode === 'archer-choice' || ui.mode === 'choose-shot') {
+      if (isCpu(state.turn) || piece.location !== 'board') return;
+      if (piece.team === state.turn) {
+        if (piece.id === ui.selectedPieceId && (ui.mode === 'archer-choice' || ui.mode === 'choose-shot')) {
+          deselectPiece();
+          return;
+        }
+        selectPiece(pieceId);
+        return;
+      }
+      if ((ui.mode === 'archer-choice' || ui.mode === 'choose-shot') && ui.shotInfo) {
+        const target = ui.shotInfo.targets.find(t => t.enemy && t.enemy.id === piece.id);
+        if (target) handleShotClick(target.col, target.row, target.level);
+      }
     } else if (ui.mode === 'choose-rescue-target') {
       if (piece.location === 'jail' && ui.onJailPick &&
           ui.pendingRescue && ui.pendingRescue.occupants.some(o => o.id === pieceId)) {
@@ -2151,7 +2197,7 @@
     const row = parseInt(sq.dataset.row, 10);
     const level = sq.dataset.level || 'over';
     if (ui.mode === 'setup') handleSetupSquareClick(col, row);
-    else if (ui.mode === 'choose-shot') handleShotClick(col, row, level);
+    else if (ui.mode === 'choose-shot' || ui.mode === 'archer-choice') handleShotClick(col, row, level);
     else if (ui.mode === 'choose-destination') handleDestinationClick(col, row, level);
     else if (ui.mode === 'awaiting-placement' && ui.onPlacementPick) ui.onPlacementPick(col, row, level);
   });
@@ -2202,6 +2248,8 @@
     bumpFlow();
     ui.selectedPieceId = null;
     ui.reachable = [];
+    ui.shotInfo = null;
+    ui.moveAllowance = null;
     ui.pendingRescue = null;
     clearSquareHighlights();
     hideAllActionButtons();
@@ -2235,6 +2283,7 @@
     state = history.pop();
     ui.selectedPieceId = null;
     ui.reachable = [];
+    ui.shotInfo = null;
     ui.moveAllowance = null;
     ui.pendingRescue = null;
     ui.onPlacementPick = null;
@@ -2438,5 +2487,55 @@
       return shotResult && shotResult.result;
     },
     setFast(on) { botDelay = on ? 0 : 480; },
+    startSkirmish(opts) {
+      const options = opts || {};
+      bumpFlow();
+      gameMode = 'human';
+      extensionsOn = true;
+      extensionPicks = options.picks || { south: 'archer', north: 'warrior' };
+      history = [];
+      animatingRemoval.clear();
+      tokenEls.forEach(el => el.remove());
+      tokenEls.clear();
+      dom.logPanel.innerHTML = '';
+      state = E.createMatch(options.mapId || 'classic', 'human', {
+        extensionsEnabled: true,
+        picks: extensionPicks,
+      });
+      state.matchLive = true;
+      (options.trenches || []).forEach(t => {
+        state.trenches.push({
+          sourceId: t.sourceId || 'skirmish',
+          team: t.team || 'south',
+          col: t.col,
+          row: t.row,
+          level: t.level || 'over',
+        });
+      });
+      (options.pieces || []).forEach(p => {
+        const piece = state.pieces.find(x => x.id === p.id);
+        if (!piece) return;
+        piece.location = 'board';
+        piece.col = p.col;
+        piece.row = p.row;
+        piece.level = p.level || 'over';
+      });
+      state.phase = 'playing';
+      state.turn = options.turn || 'south';
+      dom.voteStage.classList.add('hidden');
+      dom.extStage.classList.add('hidden');
+      dom.modeSelectPanel.classList.add('hidden');
+      dom.setupPanel.classList.add('hidden');
+      dom.rollOffPanel.classList.add('hidden');
+      dom.fightOverlay.classList.add('hidden');
+      dom.gameOverOverlay.classList.add('hidden');
+      dom.sidePanel.classList.remove('hidden');
+      dom.boardWrap.classList.remove('hidden');
+      dom.playPanel.classList.remove('hidden');
+      buildBoard();
+      if (Bot.resetMemory) Bot.resetMemory();
+      botDelay = 0;
+      beginTurn();
+    },
   };
 })();

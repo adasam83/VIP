@@ -11,8 +11,10 @@
 //   Archer       — 2 arrows for the whole game, at most 1 per turn. May fire
 //                  then move, or skip and move. A miss (aim 1–3) ends the turn.
 //                  A hit (4–6) lets the target roll: 1–2 killed, 3–5 jailed,
-//                  6 armor. Range is 3, or 2 only while the Archer stands in
-//                  a trench. At 0 arrows the Archer has no special ability.
+//                  6 armor. The arrow flies in a straight line only — horizontal,
+//                  vertical, or diagonal — up to 3 squares (2 only while the
+//                  Archer stands in a trench). It does not bend. At 0 arrows
+//                  the Archer has no special ability.
 //   Warrior      — movement −3 (allowance max(0, roll − 3); 0 ends the turn,
 //                  same as a sneaker rolling 1 — no forced minimum step) and
 //                  attack +3 on both attack and defense.
@@ -44,7 +46,7 @@
       name: 'Archer',
       blurb: 'Two arrows for the game. Fire at most one per turn, then move — or skip and just move.',
       bullets: [
-        'Range 3 (2 while standing in a trench). A miss ends the turn.',
+        'Straight line only: horizontal, vertical, or diagonal, up to 3 squares (2 while standing in a trench). A miss ends the turn.',
         'Hit: target rolls 1–2 killed, 3–5 jailed, 6 armor.',
         'After both arrows, the Archer fights and moves as a normal piece.',
       ],

@@ -10,6 +10,12 @@
   const SOUTH = 'south', NORTH = 'north', WEST = 'west', EAST = 'east';
   const TYPES = ['vip', 'doctor', 'sneaker', 'normal'];
   const NEIGHBOR_ORDER = [[0, 1], [1, 0], [0, -1], [-1, 0]]; // N, E, S, W (row+ is north on 8×11)
+  // Archer arrows only. Movement stays on NEIGHBOR_ORDER.
+  // N, NE, E, SE, S, SW, W, NW — straight lines, no bends.
+  const ARCHER_DIRS = [
+    [0, 1], [1, 1], [1, 0], [1, -1],
+    [0, -1], [-1, -1], [-1, 0], [-1, 1],
+  ];
 
   const CLASSIC = Maps.BY_ID.classic;
   const COLS = CLASSIC.cols;
@@ -206,6 +212,21 @@
   function wallBetween(map, c1, r1, c2, r2) {
     if (!map.walls || map.walls.size === 0) return false;
     return map.walls.has(wk(c1, r1, c2, r2));
+  }
+
+  // Orthogonal steps stop on the wall between the two squares. A diagonal
+  // step crosses the corner where four squares meet; a thick maze wall that
+  // touches that corner blocks the arrow, so it cannot cut across the wall.
+  function losBlocked(map, c1, r1, c2, r2) {
+    const dc = c2 - c1;
+    const dr = r2 - r1;
+    if (dc !== 0 && dr !== 0) {
+      return wallBetween(map, c1, r1, c2, r1)
+        || wallBetween(map, c1, r1, c1, r2)
+        || wallBetween(map, c2, r1, c2, r2)
+        || wallBetween(map, c1, r2, c2, r2);
+    }
+    return wallBetween(map, c1, r1, c2, r2);
   }
 
   function wallsAround(map, col, row) {
@@ -1070,7 +1091,7 @@
     return extensionAvailability(mapId).byTeam[team] || 0;
   }
 
-  // Range is 3, or 2 only while the shooter is standing in a trench.
+  // Steps along one straight line. 3, or 2 only while the shooter stands in a trench.
   function archerRange(state, piece) {
     if (global.VIPExtensions && global.VIPExtensions.shooterInTrench(state, piece)) return 2;
     return 3;
@@ -1086,7 +1107,7 @@
     const level = from.level || 'over';
     let nc = from.col + dc;
     let nr = from.row + dr;
-    if (wallBetween(map, from.col, from.row, nc, nr)) return null;
+    if (losBlocked(map, from.col, from.row, nc, nr)) return null;
     if (!inBoard(map, nc, nr) && !isCenter(map, nc, nr) && !isHopRiver(map, nc, nr)) return null;
     if (isCenter(map, nc, nr) || isHopRiver(map, nc, nr)) {
       let guard = 0;
@@ -1095,7 +1116,7 @@
         const pr = nr;
         nc += dc;
         nr += dr;
-        if (wallBetween(map, pc, pr, nc, nr)) return null;
+        if (losBlocked(map, pc, pr, nc, nr)) return null;
       }
     }
     if (!inBoard(map, nc, nr)) return null;
@@ -1118,7 +1139,7 @@
     const rays = [];
     const targets = [];
     if (!piece || piece.location !== 'board') return { range: range, rays: rays, targets: targets };
-    for (const [dc, dr] of NEIGHBOR_ORDER) {
+    for (const [dc, dr] of ARCHER_DIRS) {
       const squares = [];
       let cursor = origin;
       let enemy = null;
