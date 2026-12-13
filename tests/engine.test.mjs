@@ -67,12 +67,32 @@ test('map vote agrees, otherwise picks one of the two votes', () => {
     assert.equal(r.votes.length, 2);
   });
 
+  E.resetCpuMapVote();
+  assert.equal(E.cpuMapVote(0), 'classic');
+  assert.equal(E.cpuMapVote(0.999), 'four');
+  // The same roll must not stick on Four again while that vote is the previous one.
+  assert.notEqual(E.cpuMapVote(0.999), 'four');
+
+  E.resetCpuMapVote();
   for (let i = 0; i < 20; i++) {
     const id = E.cpuMapVote(i / 20);
     assert.ok(E.MAP_IDS.includes(id));
   }
+});
+
+test('CPU map votes vary across games and never repeat back to back', () => {
+  E.resetCpuMapVote();
+  const votes = [];
+  for (let i = 0; i < 80; i++) votes.push(E.cpuMapVote());
+  const uniq = new Set(votes);
+  assert.equal(uniq.size, E.MAP_IDS.length, 'expected every map, got ' + [...uniq].join(','));
+  votes.forEach(id => assert.ok(E.MAP_IDS.includes(id)));
+  for (let i = 1; i < votes.length; i++) {
+    assert.notEqual(votes[i], votes[i - 1]);
+  }
+  E.resetCpuMapVote();
   assert.equal(E.cpuMapVote(0), 'classic');
-  assert.equal(E.cpuMapVote(0.999), 'four');
+  assert.notEqual(E.cpuMapVote(0), 'classic');
 });
 
 test('four-player selection adds two CPUs, or three when the human is alone', () => {
@@ -531,3 +551,244 @@ test('CPU plans a legal move on every map', () => {
     }
   }
 });
+
+test('path distance follows walls, bridge, portals, ladders, and river hops', () => {
+  const maze = E.createMatch('maze', 'human');
+  const blocked = put(maze, 'south-normal-3', 1, 11);
+  const around = Bot.pathDistance(maze, blocked, blocked, { col: 1, row: 10, level: 'over' });
+  assert.ok(around > 1, 'wall between (1,11) and (1,10) is not a one-step Manhattan hop');
+
+  const lava = E.createMatch('lava', 'human');
+  const crosser = put(lava, 'south-normal-3', 4, 5);
+  assert.equal(Bot.pathDistance(lava, crosser, { col: 4, row: 5, level: 'over' }, { col: 4, row: 7, level: 'over' }), 2);
+  const flank = Bot.pathDistance(lava, crosser, { col: 1, row: 5, level: 'over' }, { col: 1, row: 7, level: 'over' });
+  assert.ok(flank > 2, 'lava is not a corridor');
+
+  const portal = E.createMatch('portal', 'human');
+  const vip = put(portal, 'south-vip-0', 2, 8);
+  const normal = portal.pieces.find(p => p.id === 'south-normal-3');
+  const portalHop = Bot.pathDistance(portal, vip, { col: 2, row: 8, level: 'over' }, { col: 8, row: 4, level: 'over' });
+  const walked = Bot.pathDistance(portal, normal, { col: 2, row: 8, level: 'over' }, { col: 8, row: 4, level: 'over' });
+  assert.equal(portalHop, 1);
+  assert.ok(walked > portalHop, 'a normal piece walks the river instead of taking the portal, got ' + walked);
+
+  const under = E.createMatch('underground', 'human');
+  const digger = put(under, 'south-normal-3', 1, 1, 'over');
+  const levels = Bot.pathDistance(under, digger, { col: 1, row: 1, level: 'over' }, { col: 1, row: 1, level: 'under' });
+  assert.ok(levels > 1 && levels < 20, 'ladders connect the levels, got ' + levels);
+
+  const four = E.createMatch('four', 'human');
+  const hopper = put(four, 'north-normal-3', 8, 7);
+  assert.equal(Bot.pathDistance(four, hopper, { col: 8, row: 7, level: 'over' }, { col: 8, row: 10, level: 'over' }), 1);
+});
+
+test('CPU takes a real path around lava instead of the Manhattan step into it', () => {
+  const state = E.createMatch('lava', 'human');
+  state.pieces.forEach(p => { p.location = 'reserve'; });
+  const mover = put(state, 'south-normal-3', 1, 5);
+  // (1,8) is the north jail, so the VIP stands just beyond it.
+  const vip = put(state, 'north-vip-0', 1, 10);
+  const reach = E.computeReachableSquares(state, mover, 1);
+  assert.ok(reach.some(s => s.lava), 'lava is physically reachable');
+  const dest = Bot.chooseDestination(state, mover, reach, 'south');
+  assert.ok(dest);
+  assert.equal(E.isLava(E.mapOf(state), dest.col, dest.row), false);
+  const before = Bot.pathDistance(state, mover, mover, vip);
+  const after = Bot.pathDistance(state, mover, dest, vip);
+  assert.ok(after < before, 'before ' + before + ' after ' + after);
+});
+
+test('CPU will not walk the VIP onto lava or a volcano', () => {
+  const lava = E.createMatch('lava', 'human');
+  lava.pieces.forEach(p => { p.location = 'reserve'; });
+  const vip = put(lava, 'south-vip-0', 4, 5);
+  put(lava, 'north-vip-0', 4, 9);
+  const reach = E.computeReachableSquares(lava, vip, 2);
+  assert.ok(reach.some(s => s.lava));
+  const dest = Bot.chooseDestination(lava, vip, reach, 'south');
+  if (dest) {
+    const spot = reach.find(s => s.col === dest.col && s.row === dest.row);
+    assert.equal(spot.lava, false);
+  }
+
+  const volcano = E.createMatch('volcano', 'human');
+  volcano.pieces.forEach(p => { p.location = 'reserve'; });
+  const careful = put(volcano, 'south-vip-0', 4, 4);
+  put(volcano, 'north-normal-3', 4, 9);
+  const vReach = E.computeReachableSquares(volcano, careful, 2);
+  assert.ok(vReach.some(s => s.volcano || s.hazard));
+  const vDest = Bot.chooseDestination(volcano, careful, vReach, 'south');
+  if (vDest) {
+    const spot = vReach.find(s => s.col === vDest.col && s.row === vDest.row && (s.level || 'over') === vDest.level);
+    assert.equal(spot.volcano, false);
+    assert.equal(spot.hazard, 0);
+  }
+});
+
+test('CPU steps onto an enemy flag when that wins immediately', () => {
+  const state = E.createMatch('flag', 'human');
+  state.pieces.forEach(p => { p.location = 'reserve'; });
+  const mover = put(state, 'south-normal-3', 6, 11);
+  const reach = E.computeReachableSquares(state, mover, 2);
+  const dest = Bot.chooseDestination(state, mover, reach, 'south');
+  assert.ok(dest);
+  const flag = E.mapOf(state).flags.north;
+  const cheb = Math.max(Math.abs(dest.col - flag[0]), Math.abs(dest.row - flag[1]));
+  assert.ok(cheb <= 1, 'dest ' + dest.col + ',' + dest.row + ' flag ' + flag.join(','));
+});
+
+test('CPU attacks an enemy VIP even if that square was just visited', () => {
+  const state = E.createMatch('classic', 'human');
+  state.pieces.forEach(p => { p.location = 'reserve'; });
+  const mover = put(state, 'south-normal-3', 4, 5);
+  put(state, 'north-vip-0', 4, 8);
+  mover.trail = [
+    { col: 4, row: 7, level: 'over' },
+    { col: 4, row: 5, level: 'over' },
+  ];
+  const reach = E.computeReachableSquares(state, mover, 1);
+  assert.ok(reachableHas(reach, 4, 7));
+  const dest = Bot.chooseDestination(state, mover, reach, 'south');
+  assert.ok(dest);
+  assert.equal(dest.col, 4);
+  assert.equal(dest.row, 7);
+  const foes = E.adjacentEnemies(state, dest.col, dest.row, 'south', 'over', mover);
+  assert.ok(foes.some(f => f.type === 'vip'));
+});
+
+test('CPU does not reverse into a square it is oscillating over when a forward step exists', () => {
+  const state = E.createMatch('classic', 'human');
+  state.pieces.forEach(p => { p.location = 'reserve'; });
+  const mover = put(state, 'south-normal-3', 4, 3);
+  put(state, 'north-vip-0', 4, 10);
+  mover.trail = [
+    { col: 4, row: 2, level: 'over' },
+    { col: 4, row: 3, level: 'over' },
+    { col: 4, row: 2, level: 'over' },
+    { col: 4, row: 3, level: 'over' },
+  ];
+  const reach = E.computeReachableSquares(state, mover, 3);
+  const dest = Bot.chooseDestination(state, mover, reach, 'south');
+  assert.ok(dest);
+  assert.ok(dest.row > mover.row, 'advanced to row ' + (dest && dest.row));
+  assert.ok(!(dest.col === 4 && dest.row === 2));
+});
+
+test('CPU varies which piece it moves when two attackers are equally placed', () => {
+  Bot.resetMemory();
+  const state = E.createMatch('classic', 'human');
+  state.pieces.forEach(p => { p.location = 'reserve'; });
+  const left = put(state, 'south-normal-3', 3, 4);
+  const right = put(state, 'south-normal-4', 5, 4);
+  put(state, 'north-vip-0', 4, 8);
+  const seen = new Set();
+  for (let i = 0; i < 40; i++) seen.add(Bot.choosePieceToMove(state, 'south').id);
+  assert.ok(seen.has(left.id), [...seen].join(','));
+  assert.ok(seen.has(right.id), [...seen].join(','));
+});
+
+function wingDepthOf(team, sq) {
+  if (team === 'north') return Math.max(0, 9 - sq.row);
+  if (team === 'south') return Math.max(0, sq.row - 8);
+  if (team === 'west') return Math.max(0, 9 - sq.col);
+  if (team === 'east') return Math.max(0, sq.col - 8);
+  return 0;
+}
+
+function placeTeam(state, team) {
+  const plan = Bot.chooseSetupPlacement(state, team);
+  const next = () => state.pieces.find(p => p.team === team && p.location === 'unplaced');
+  put(state, next().id, plan.sneaker.col, plan.sneaker.row);
+  put(state, next().id, plan.vip.col, plan.vip.row);
+  put(state, next().id, plan.doctor.col, plan.doctor.row);
+  plan.normals.forEach(sq => put(state, next().id, sq.col, sq.row));
+}
+
+function twoCycle(seq) {
+  if (seq.length < 4) return false;
+  for (let i = 0; i <= seq.length - 4; i++) {
+    const w = seq.slice(i, i + 4);
+    const same = (a, b) => a.col === b.col && a.row === b.row && a.level === b.level;
+    if (same(w[0], w[2]) && same(w[1], w[3]) && !same(w[0], w[1]) && w.every(p => !p.attack)) return true;
+  }
+  return false;
+}
+
+function simulateTeam(state, team, turns, allowance, trails) {
+  if (!trails) trails = new Map();
+  let reversals = 0;
+  for (let t = 0; t < turns; t++) {
+    const piece = Bot.choosePieceToMove(state, team);
+    assert.ok(piece, team);
+    Bot.noteVisited(piece);
+    const reach = E.computeReachableSquares(state, piece, allowance);
+    const dest = Bot.chooseDestination(state, piece, reach, team);
+    if (!dest) continue;
+    const prev = (piece.trail || [])[piece.trail.length - 2];
+    const viewer = {
+      type: piece.type, team, col: dest.col, row: dest.row,
+      level: dest.level || 'over', location: 'board',
+    };
+    const enemies = dest.assault ? [true] : E.adjacentEnemies(state, dest.col, dest.row, team, dest.level || 'over', viewer);
+    const attack = enemies.length > 0;
+    if (prev && prev.col === dest.col && prev.row === dest.row && (prev.level || 'over') === (dest.level || 'over') && !attack) {
+      reversals++;
+    }
+    piece.col = dest.col;
+    piece.row = dest.row;
+    piece.level = dest.level || piece.level || 'over';
+    Bot.noteVisited(piece);
+    const seq = trails.get(piece.id) || [];
+    seq.push({ col: piece.col, row: piece.row, level: piece.level, attack });
+    trails.set(piece.id, seq);
+  }
+  let cycled = false;
+  trails.forEach(seq => { if (twoCycle(seq)) cycled = true; });
+  return { reversals, cycled };
+}
+
+test('CPU armies advance on Classic and do not oscillate in place', () => {
+  Bot.resetMemory();
+  const state = E.createMatch('classic', 'bot');
+  E.mapOf(state).teams.forEach(team => placeTeam(state, team));
+  const before = Math.min(...boardRows(state, 'north'));
+  const result = simulateTeam(state, 'north', 6, 4);
+  const after = Math.min(...boardRows(state, 'north'));
+  assert.ok(after < before, 'north min row ' + before + ' -> ' + after);
+  assert.ok(after <= 7, 'expected a piece to reach the river, min row ' + after);
+  assert.equal(result.reversals, 0);
+  assert.equal(result.cycled, false);
+});
+
+test('CPU armies push out of their wing on the Four-Player map', () => {
+  Bot.resetMemory();
+  const state = E.createMatch('four', 'bot');
+  E.mapOf(state).teams.forEach(team => placeTeam(state, team));
+  const start = {};
+  ['north', 'west', 'east'].forEach(team => {
+    start[team] = Math.min(...state.pieces.filter(p => p.team === team && p.location === 'board' && p.type !== 'vip')
+      .map(p => wingDepthOf(team, p)));
+  });
+  let reversals = 0;
+  let cycled = false;
+  const trails = new Map();
+  for (let round = 0; round < 12; round++) {
+    ['north', 'west', 'east'].forEach(team => {
+      const step = simulateTeam(state, team, 1, 4, trails);
+      reversals += step.reversals;
+      if (step.cycled) cycled = true;
+    });
+  }
+  ['north', 'west', 'east'].forEach(team => {
+    const depth = Math.min(...state.pieces.filter(p => p.team === team && p.location === 'board' && p.type !== 'vip')
+      .map(p => wingDepthOf(team, p)));
+    assert.ok(depth <= start[team] - 3, team + ' depth ' + start[team] + ' -> ' + depth);
+    assert.ok(depth <= 4, team + ' should enter the central band, depth ' + depth);
+  });
+  assert.equal(reversals, 0);
+  assert.equal(cycled, false);
+});
+
+function boardRows(state, team) {
+  return state.pieces.filter(p => p.team === team && p.location === 'board' && p.type !== 'vip').map(p => p.row);
+}
