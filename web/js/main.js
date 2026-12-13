@@ -46,6 +46,7 @@
     extStage: document.getElementById('extStage'),
     extTitle: document.getElementById('extTitle'),
     extHint: document.getElementById('extHint'),
+    extBanner: document.getElementById('extBanner'),
     extChoices: document.getElementById('extChoices'),
     extBlockedOverlay: document.getElementById('extBlockedOverlay'),
     extBlockedText: document.getElementById('extBlockedText'),
@@ -776,7 +777,13 @@
   let extensionVotes = [null, null];
   let extensionStep = 0;
   let extensionPicks = {};
-  let pickTeams = [];
+  let pendingPicks = {};
+  let claimedPieces = {};
+  let humanQueue = [];
+  let lastHumanAtDevice = null;
+  let lastRound = null;
+  let extensionBanner = '';
+  let tieBreakLog = [];
 
   function seatName(team) {
     const cpus = pendingMapId ? E.cpuTeamsFor(pendingMapId, gameMode) : [];
@@ -793,6 +800,7 @@
     pendingMapId = mapId;
     extensionsOn = false;
     extensionPicks = {};
+    clearExtensionDraft();
     const info = E.extensionAvailability(mapId);
     dom.voteStage.classList.add('hidden');
     if (!info.allowed) {
@@ -826,8 +834,9 @@
     dom.extHint.textContent = extensionStep === 0
       ? 'Extensions add a sixth piece. Both players must vote Yes or they stay off. The other side votes next, in private.'
       : 'Player 2, vote Yes or No. You are not shown Player 1’s vote yet. Extensions turn on only if you both vote Yes.';
+    hideExtensionBanner();
     dom.extChoices.innerHTML = '';
-    [['yes', 'Yes', 'Each player will choose one extension piece.'], ['no', 'No', 'Standard pieces only.']].forEach(([id, label, sub]) => {
+    [['yes', 'Yes', 'Each player will choose a different extension piece.'], ['no', 'No', 'Standard pieces only.']].forEach(([id, label, sub]) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'btn btn-primary mode-choice-btn ext-vote-btn';
@@ -884,47 +893,114 @@
     };
   }
 
-  function startExtensionPicks() {
-    pickTeams = E.mapById(pendingMapId).teams.slice();
-    extensionPicks = {};
-    advanceExtensionPick();
+  function clearExtensionDraft() {
+    pendingPicks = {};
+    claimedPieces = {};
+    humanQueue = [];
+    lastHumanAtDevice = null;
+    lastRound = null;
+    extensionBanner = '';
+    tieBreakLog = [];
+    hideExtensionBanner();
   }
 
-  function advanceExtensionPick() {
-    if (!pickTeams.length) {
-      showPickSummary();
+  function hideExtensionBanner() {
+    if (!dom.extBanner) return;
+    dom.extBanner.textContent = '';
+    dom.extBanner.classList.add('hidden');
+  }
+
+  function showExtensionBanner(text) {
+    if (!dom.extBanner) return;
+    if (!text) {
+      hideExtensionBanner();
       return;
     }
-    const team = pickTeams[0];
+    dom.extBanner.textContent = text;
+    dom.extBanner.classList.remove('hidden');
+    dom.statusLine.textContent = text;
+  }
+
+  function startExtensionPicks() {
+    const map = E.mapById(pendingMapId);
+    extensionPicks = {};
+    clearExtensionDraft();
+    beginPickRound(map.teams.slice());
+  }
+
+  // Everyone in this round chooses from the same open list. CPU choices
+  // stay hidden until the round is resolved, so a human can collide with
+  // them. Claimed pieces from earlier tie-breaks are already closed.
+  function beginPickRound(teamsThisRound) {
+    pendingPicks = {};
     const cpus = E.cpuTeamsFor(pendingMapId, gameMode);
-    if (cpus.includes(team)) {
-      extensionPicks[team] = E.cpuExtensionPick(Math.random());
-      pickTeams.shift();
-      advanceExtensionPick();
+    const available = E.unclaimedExtensionIds(claimedPieces);
+    teamsThisRound.forEach(team => {
+      if (cpus.includes(team)) pendingPicks[team] = E.cpuExtensionPickFrom(available, Math.random);
+    });
+    humanQueue = teamsThisRound.filter(t => !cpus.includes(t));
+    if (!humanQueue.length) {
+      finishPickRound();
       return;
     }
-    const already = Object.keys(extensionPicks).some(t => !cpus.includes(t));
-    if (already && gameMode === 'human') {
-      showHandoff('Pass the device',
-        seatName(team) + ' will choose an extension piece in private.',
-        () => renderExtensionPick(team));
-    } else {
-      renderExtensionPick(team);
+    promptNextHuman();
+  }
+
+  function promptNextHuman() {
+    if (!humanQueue.length) {
+      finishPickRound();
+      return;
     }
+    const team = humanQueue[0];
+    if (gameMode === 'human' && lastHumanAtDevice && lastHumanAtDevice !== team) {
+      const text = extensionBanner
+        ? seatName(team) + ' must choose a different extension. ' + extensionBanner
+        : seatName(team) + ' will choose an extension piece in private.';
+      showHandoff('Pass the device', text, () => renderExtensionPick(team));
+      return;
+    }
+    renderExtensionPick(team);
+  }
+
+  function personalRepickHint(team) {
+    const collisions = (lastRound && lastRound.collisions) || [];
+    const mine = collisions.find(c => c.losers.indexOf(team) >= 0);
+    if (!mine) return 'Choose one of the pieces still open. Taken pieces are marked and cannot be selected.';
+    const piece = E.extensionById(mine.piece);
+    const label = piece ? piece.name : mine.piece;
+    return seatName(mine.winner) + ' won the tie-break for ' + label + '. Choose one of the pieces still open. Taken pieces are marked and cannot be selected.';
   }
 
   function renderExtensionPick(team) {
+    const repick = !!extensionBanner;
     dom.extStage.classList.remove('hidden');
-    dom.extTitle.textContent = seatName(team) + ' — choose one extension';
-    dom.extHint.textContent = 'This piece joins your five starters (six on the back row). Other players’ choices stay hidden until everyone has picked.';
+    dom.extResultOverlay.classList.add('hidden');
+    dom.extTitle.textContent = seatName(team) + (repick ? ' — choose a different extension' : ' — choose one extension');
+    dom.extHint.textContent = repick
+      ? personalRepickHint(team)
+      : 'This piece joins your five starters (six on the back row). Each extension goes to only one player. Choices stay hidden until everyone has picked, including a CPU. A shared choice is broken at random.';
+    showExtensionBanner(extensionBanner);
+    if (!repick) dom.statusLine.textContent = seatName(team) + ' is choosing an extension.';
     dom.extChoices.innerHTML = '';
     E.EXTENSIONS.forEach(ext => {
+      const owner = claimedPieces[ext.id];
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'ext-card';
+      btn.className = 'ext-card' + (owner ? ' taken' : '');
       btn.dataset.extId = ext.id;
+      if (owner) {
+        btn.disabled = true;
+        btn.setAttribute('aria-disabled', 'true');
+      }
       const title = document.createElement('h3');
       title.textContent = ext.name;
+      btn.appendChild(title);
+      if (owner) {
+        const tag = document.createElement('p');
+        tag.className = 'taken-tag';
+        tag.textContent = 'Taken — ' + seatName(owner);
+        btn.appendChild(tag);
+      }
       const blurb = document.createElement('p');
       blurb.className = 'blurb';
       blurb.textContent = ext.blurb;
@@ -934,20 +1010,44 @@
         li.textContent = text;
         list.appendChild(li);
       });
-      btn.appendChild(title);
       btn.appendChild(blurb);
       btn.appendChild(list);
       btn.addEventListener('click', () => {
-        extensionPicks[team] = ext.id;
-        pickTeams.shift();
-        advanceExtensionPick();
+        if (owner || claimedPieces[ext.id]) return;
+        pendingPicks[team] = ext.id;
+        lastHumanAtDevice = team;
+        humanQueue.shift();
+        promptNextHuman();
       });
       dom.extChoices.appendChild(btn);
     });
-    dom.statusLine.textContent = seatName(team) + ' is choosing an extension.';
+  }
+
+  function finishPickRound() {
+    const map = E.mapById(pendingMapId);
+    const round = E.resolveExtensionRound(pendingPicks, Math.random, {
+      teams: map.teams,
+      priorClaimed: claimedPieces,
+    });
+    lastRound = round;
+    Object.keys(round.kept).forEach(team => { extensionPicks[team] = round.kept[team]; });
+    claimedPieces = round.claimed;
+    if (round.collisions.length) {
+      extensionBanner = E.describeExtensionTieBreak(round, seatName);
+      tieBreakLog.push(extensionBanner);
+      showExtensionBanner(extensionBanner);
+    }
+    if (!round.needsRepick.length) {
+      showPickSummary();
+      return;
+    }
+    // Losers choose again. CPU losers draw immediately inside the next
+    // round; human losers see who won and which pieces are still open.
+    beginPickRound(round.needsRepick.slice());
   }
 
   function showPickSummary() {
+    hideExtensionBanner();
     const map = E.mapById(pendingMapId);
     dom.extResultCards.innerHTML = '';
     map.teams.forEach(team => {
@@ -964,8 +1064,11 @@
       pill.appendChild(what);
       dom.extResultCards.appendChild(pill);
     });
-    dom.extResultTitle.textContent = 'Pieces chosen';
-    dom.extResultText.textContent = 'Each player brings one extension. Place all six pieces on your back row.';
+    const lineup = 'Each player brings one extension. Place all six pieces on your back row.';
+    dom.extResultTitle.textContent = tieBreakLog.length ? 'Tie-break settled' : 'Pieces chosen';
+    dom.extResultText.textContent = tieBreakLog.length ? tieBreakLog.join(' ') + ' ' + lineup : lineup;
+    if (tieBreakLog.length) dom.statusLine.textContent = tieBreakLog[tieBreakLog.length - 1];
+    else dom.statusLine.textContent = 'Extension pieces chosen.';
     dom.extGoBtn.textContent = 'Set up pieces';
     dom.extGoBtn.onclick = () => {
       dom.extResultOverlay.classList.add('hidden');
@@ -1001,6 +1104,7 @@
       ? 'Extensions are ON. Each side has six pieces.'
       : 'Extensions are OFF.';
     log(extNote, true);
+    tieBreakLog.forEach(line => log(line, true));
     const note = mapId === 'four'
       ? 'Four-player match. ' + (gameMode === 'bot' ? 'You are Red (South); three CPUs join.' : 'Red and Blue are human; Green and Purple are CPUs.')
       : E.mapById(mapId).name + ' selected.';
@@ -2092,6 +2196,7 @@
     dom.extStage.classList.add('hidden');
     extensionsOn = false;
     extensionPicks = {};
+    clearExtensionDraft();
     updateUndoButton();
     buildBoard();
     syncReservePanels();
@@ -2139,6 +2244,7 @@
       gameMode = mode || 'human';
       extensionsOn = false;
       extensionPicks = {};
+      clearExtensionDraft();
       dom.voteResultOverlay.classList.add('hidden');
       dom.extResultOverlay.classList.add('hidden');
       dom.extBlockedOverlay.classList.add('hidden');

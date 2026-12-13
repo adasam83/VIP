@@ -683,6 +683,33 @@ html, body {
 .ext-card h3 { margin: 0; font-size: 16px; color: var(--accent); }
 .ext-card .blurb { margin: 0; color: var(--text-dim); font-size: 12px; line-height: 1.35; }
 .ext-card ul { margin: 0; padding-left: 16px; color: var(--text); font-size: 12px; line-height: 1.35; }
+.ext-card.taken,
+.ext-card:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+  filter: grayscale(0.85);
+  border-color: var(--panel-border);
+}
+.ext-card.taken:hover,
+.ext-card:disabled:hover { border-color: var(--panel-border); }
+.ext-card .taken-tag {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.3px;
+  text-transform: uppercase;
+  color: #f0d48a;
+}
+.ext-banner {
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--accent);
+  background: rgba(224, 163, 54, 0.14);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.4;
+}
 
 .item-panel {
   margin-top: 12px;

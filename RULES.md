@@ -593,3 +593,28 @@ Turns skip eliminated players. The last player with a VIP wins.
 Rescue, forced counter-fights, and movement otherwise follow §§3–5, with
 "your side of the river" meaning your own territory on this board.
 
+### 6.9 Extension pieces
+
+After the map is chosen, the players may add **extensions** — but only on
+a map whose back row has room for six pieces. Flag does not, so that vote
+is skipped there. Otherwise each of the two voters says Yes or No.
+Extensions are on only when both vote Yes. Each player then brings exactly
+one extra piece and sets up six.
+
+The four extension pieces are **Archer**, **Warrior**, **Item Finder**,
+and **Magic Woman**. No two players may bring the same one.
+
+**Ruling (unique extensions):** choices in a round are simultaneous.
+Each choice stays hidden until every player in that round has chosen,
+including a CPU, so a human can land on the same piece the CPU chose.
+If two or more players choose the same piece, one of them is drawn at
+random and keeps it. Everyone who lost that draw must choose again, and
+only from the pieces nobody has claimed. A claimed piece is closed.
+If a later round collides again, the same tie-break is repeated until
+every player holds a different piece. Four players sharing four pieces
+can take more than one round.
+
+A CPU that loses a tie-break immediately takes a piece at random from
+the ones still open. A human who loses is told who won that piece, and
+must pick from the pieces still open.
+

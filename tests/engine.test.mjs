@@ -1074,6 +1074,178 @@ test('each player adds one extension; CPU picks vary; six pieces set up', () => 
   assert.equal(j(four.cpuTeams), j(['north', 'west', 'east']));
 });
 
+function scriptedRng(values) {
+  let i = 0;
+  return () => {
+    const v = values[Math.min(i, values.length - 1)];
+    i += 1;
+    return v;
+  };
+}
+
+test('2-player extension collision awards one piece; the loser cannot take it', () => {
+  const southWins = E.resolveExtensionRound(
+    { south: 'archer', north: 'archer' },
+    () => 0,
+    { teams: ['south', 'north'] }
+  );
+  assert.equal(southWins.collisions.length, 1);
+  assert.equal(southWins.collisions[0].winner, 'south');
+  assert.equal(j(southWins.collisions[0].losers), j(['north']));
+  assert.equal(southWins.kept.south, 'archer');
+  assert.equal(southWins.kept.north, undefined);
+  assert.equal(j(southWins.needsRepick), j(['north']));
+  assert.equal(j(southWins.available), j(['warrior', 'item-finder', 'magic-woman']));
+  assert.equal(southWins.available.includes('archer'), false);
+
+  const blocked = E.resolveExtensionRound(
+    { north: 'archer' },
+    () => 0,
+    { teams: ['south', 'north'], priorClaimed: southWins.claimed }
+  );
+  assert.equal(blocked.illegal.length, 1);
+  assert.equal(blocked.illegal[0].team, 'north');
+  assert.equal(blocked.illegal[0].reason, 'claimed');
+  assert.equal(blocked.illegal[0].owner, 'south');
+  assert.equal(blocked.kept.north, undefined);
+  assert.equal(j(blocked.needsRepick), j(['north']));
+  assert.equal(blocked.available.includes('archer'), false);
+
+  const finished = E.resolveExtensionSelection({
+    teams: ['south', 'north'],
+    picks: { south: 'archer', north: 'archer' },
+    rng: scriptedRng([0]),
+    repick(team, available) {
+      assert.equal(team, 'north');
+      assert.equal(available.includes('archer'), false);
+      assert.equal(j(available), j(['warrior', 'item-finder', 'magic-woman']));
+      return 'warrior';
+    },
+  });
+  assert.equal(finished.done, true);
+  assert.equal(j(finished.assignments), j({ south: 'archer', north: 'warrior' }));
+
+  const cpuKeeps = E.resolveExtensionSelection({
+    teams: ['south', 'north'],
+    picks: { south: 'magic-woman', north: 'magic-woman' },
+    isCpu: t => t === 'north',
+    rng: scriptedRng([0.9]),
+    repick(team, available) {
+      assert.equal(team, 'south');
+      assert.equal(available.includes('magic-woman'), false);
+      return 'magic-woman';
+    },
+  });
+  assert.equal(cpuKeeps.done, false);
+  assert.equal(cpuKeeps.assignments.north, 'magic-woman');
+  assert.equal(cpuKeeps.assignments.south, undefined);
+  assert.equal(cpuKeeps.blocked.team, 'south');
+  assert.equal(cpuKeeps.blocked.reason, 'claimed-or-invalid');
+  assert.equal(cpuKeeps.blocked.available.includes('magic-woman'), false);
+
+  const humanKeeps = E.resolveExtensionSelection({
+    teams: ['south', 'north'],
+    picks: { south: 'magic-woman', north: 'magic-woman' },
+    isCpu: t => t === 'north',
+    rng: scriptedRng([0.9]),
+    repick(team, available) {
+      assert.equal(available.includes('magic-woman'), false);
+      return available[0];
+    },
+  });
+  assert.equal(humanKeeps.done, true);
+  assert.equal(humanKeeps.assignments.north, 'magic-woman');
+  assert.equal(humanKeeps.assignments.south, 'archer');
+  assert.notEqual(humanKeeps.assignments.south, humanKeeps.assignments.north);
+
+  const cpuLoses = E.resolveExtensionSelection({
+    teams: ['south', 'north'],
+    picks: { south: 'item-finder', north: 'item-finder' },
+    isCpu: t => t === 'north',
+    rng: scriptedRng([0, 0]),
+  });
+  assert.equal(cpuLoses.done, true);
+  assert.equal(cpuLoses.assignments.south, 'item-finder');
+  assert.equal(cpuLoses.assignments.north, 'archer');
+  assert.notEqual(cpuLoses.assignments.north, 'item-finder');
+
+  const banner = E.describeExtensionTieBreak(southWins, t => (t === 'south' ? 'Player 1' : 'CPU'));
+  assert.match(banner, /Tie-break: Player 1 keeps Archer\./);
+  assert.match(banner, /CPU must choose a different piece\./);
+  assert.match(banner, /Still open: Warrior, Item Finder, Magic Woman\./);
+});
+
+test('4-player extension collisions end with four distinct pieces', () => {
+  const teams = ['south', 'east', 'north', 'west'];
+  const ids = ['archer', 'warrior', 'item-finder', 'magic-woman'];
+
+  const cascade = E.resolveExtensionSelection({
+    teams,
+    picks: { south: 'archer', east: 'archer', north: 'archer', west: 'archer' },
+    rng: () => 0,
+    repick: (team, available) => available[0],
+  });
+  assert.equal(cascade.done, true);
+  assert.equal(j(cascade.assignments), j({
+    south: 'archer',
+    east: 'warrior',
+    north: 'item-finder',
+    west: 'magic-woman',
+  }));
+  assert.equal(new Set(teams.map(t => cascade.assignments[t])).size, 4);
+
+  const split = E.resolveExtensionSelection({
+    teams,
+    picks: { south: 'archer', east: 'archer', north: 'warrior', west: 'warrior' },
+    rng: () => 0.99,
+    repick: (team, available) => available[0],
+  });
+  assert.equal(split.done, true);
+  assert.equal(j(split.assignments), j({
+    east: 'archer',
+    west: 'warrior',
+    north: 'item-finder',
+    south: 'magic-woman',
+  }));
+  assert.equal(new Set(Object.values(split.assignments)).size, 4);
+  split.rounds.forEach(round => {
+    const owners = new Set(Object.values(round.claimed));
+    round.needsRepick.forEach(team => assert.equal(owners.has(team), false, team));
+    round.available.forEach(id => assert.equal(round.claimed[id], undefined, id));
+  });
+
+  const cpus = E.resolveExtensionSelection({
+    teams,
+    picks: { south: 'warrior', east: 'warrior', north: 'warrior', west: 'magic-woman' },
+    isCpu: () => true,
+    rng: () => 0,
+  });
+  assert.equal(cpus.done, true);
+  assert.equal(j(teams.map(t => cpus.assignments[t])), j([
+    'warrior', 'archer', 'item-finder', 'magic-woman',
+  ]));
+  assert.equal(new Set(teams.map(t => cpus.assignments[t])).size, 4);
+
+  for (let n = 0; n < 40; n++) {
+    const roll = E.resolveExtensionSelection({
+      teams,
+      picks: {
+        south: ids[n % 4],
+        east: ids[n % 4],
+        north: ids[(n + 1) % 4],
+        west: ids[(n + 2) % 4],
+      },
+      isCpu: t => t !== 'south',
+      rng: Math.random,
+      repick: (team, available) => available[Math.floor(Math.random() * available.length)],
+    });
+    assert.equal(roll.done, true, 'round ' + n);
+    const got = teams.map(t => roll.assignments[t]);
+    assert.equal(new Set(got).size, 4, got.join(','));
+    got.forEach(id => assert.ok(ids.includes(id), id));
+  }
+});
+
 function extMatch(picks) {
   return E.createMatch('classic', 'human', { extensionsEnabled: true, picks: picks });
 }
