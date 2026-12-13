@@ -240,29 +240,27 @@
     return '';
   }
 
-  // Flat cartoon centerpiece for the Volcano map. Sits on columns 4–5,
-  // rows 6–7 (the center 2×2 of volcano squares). Solid fills only.
-  const VOLCANO = '<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
-    '<g stroke="#4a2618" stroke-width="3" stroke-linejoin="round" stroke-linecap="round">' +
-      '<path fill="#fff6ea" d="M28 22 C26 12 38 6 46 12 C50 4 64 2 70 10 C78 4 90 8 90 16 C100 18 100 28 90 32 C84 36 74 32 68 28 C62 34 48 36 42 30 C34 34 24 30 28 22 Z"/>' +
-      '<path fill="#e07848" d="M8 104 C6 90 14 66 28 50 C36 40 42 36 48 34 L72 34 C78 36 84 40 92 50 C106 66 114 90 112 104 C110 116 94 118 60 118 C26 118 10 116 8 104 Z"/>' +
-      '<path fill="#ff4e1c" d="M32 46 C30 46 22 56 24 66 C25 72 34 72 36 66 C38 58 36 46 32 46 Z"/>' +
-      '<path fill="#ff4e1c" d="M88 46 C92 48 100 58 96 68 C94 74 84 72 84 64 C82 54 84 46 88 46 Z"/>' +
-      '<path fill="#ff4e1c" d="M56 42 C54 42 52 52 54 60 C55 66 65 66 66 60 C68 52 66 42 62 42 Z"/>' +
-      '<ellipse cx="60" cy="36" rx="20" ry="9" fill="#9a4030"/>' +
-      '<ellipse cx="60" cy="36" rx="13" ry="5.4" fill="#ff4e1c" stroke="none"/>' +
-      '<ellipse cx="55" cy="35.2" rx="5.5" ry="2.5" fill="#ffc83d" stroke="none"/>' +
-      '<circle cx="67" cy="34.6" r="2.2" fill="#ffe9a0" stroke="none"/>' +
-      '<ellipse cx="46" cy="76" rx="7.2" ry="8.4" fill="#fffdf8"/>' +
-      '<ellipse cx="74" cy="76" rx="7.2" ry="8.4" fill="#fffdf8"/>' +
-      '<circle cx="47.5" cy="77.6" r="3.2" fill="#3a2216" stroke="none"/>' +
-      '<circle cx="75.5" cy="77.6" r="3.2" fill="#3a2216" stroke="none"/>' +
-      '<circle cx="49" cy="76" r="1.3" fill="#fffdf8" stroke="none"/>' +
-      '<circle cx="77" cy="76" r="1.3" fill="#fffdf8" stroke="none"/>' +
-      '<path d="M48 90 Q60 100 72 90" fill="none"/>' +
-      '<ellipse cx="34" cy="84" rx="5" ry="3" fill="#ff9d88" stroke="none"/>' +
-      '<ellipse cx="86" cy="84" rx="5" ry="3" fill="#ff9d88" stroke="none"/>' +
-    '</g></svg>';
+  // Top-down volcano on columns 4–5, rows 6–7. viewBox 0 0 140 140;
+  // the 2×2 is the inner square (20,20)–(120,120). The margin is only for
+  // lava that spills onto neighboring orange squares. Flat fills, no face.
+  const VOLCANO = '<svg viewBox="0 0 140 140" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
+    '<circle cx="70" cy="70" r="49" fill="#5e534d"/>' +
+    '<circle cx="70" cy="70" r="45" fill="#4a413d"/>' +
+    '<circle cx="70" cy="70" r="29" fill="#362f2c"/>' +
+    '<circle cx="70" cy="70" r="23" fill="#f26a12"/>' +
+    '<path fill="#f26a12" d="M80 62 C98 54 118 56 132 66 C134 74 116 76 100 72 C88 68 78 66 80 62 Z"/>' +
+    '<path fill="#f26a12" d="M108 62 C120 50 132 52 136 62 C132 68 118 66 108 64 Z"/>' +
+    '<path fill="#f26a12" d="M76 82 C82 100 90 118 100 134 C112 132 104 112 92 96 C82 84 74 80 76 82 Z"/>' +
+    '<path fill="#f26a12" d="M96 110 C110 118 122 128 132 136 C134 128 118 116 102 110 Z"/>' +
+    '<path fill="#f26a12" d="M58 78 C42 88 22 98 8 108 C6 116 24 108 40 96 C50 88 58 82 58 78 Z"/>' +
+    '<path fill="#e01515" d="M78 64 C94 58 112 60 124 66 C122 72 106 72 92 70 C82 68 76 66 78 64 Z"/>' +
+    '<path fill="#e01515" d="M106 64 C116 54 126 56 130 64 C126 68 114 66 106 64 Z"/>' +
+    '<path fill="#e01515" d="M76 80 C82 96 88 112 96 126 C104 124 98 108 88 94 C80 84 74 80 76 80 Z"/>' +
+    '<path fill="#e01515" d="M94 108 C106 114 116 122 124 130 C128 124 114 112 100 108 Z"/>' +
+    '<path fill="#e01515" d="M60 76 C46 86 28 96 16 106 C14 112 30 104 44 94 C52 86 60 80 60 76 Z"/>' +
+    '<circle cx="70" cy="70" r="17" fill="#ff2418"/>' +
+    '<path fill="#ffbe3b" d="M62 66 C70 63 80 64 82 68 C80 72 70 73 62 70 Z"/>' +
+    '</svg>';
 
   // ---------------- board build ----------------
   const squareEls = new Map();
