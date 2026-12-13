@@ -544,10 +544,10 @@ test('portals, VIP sanctuaries, and public sneaker boxes', () => {
 
 test('underground ladders, sneaker movement, and overground jails', () => {
   const state = E.createMatch('underground', 'human');
-  const climber = put(state, 'south-normal-3', 6, 8, 'over');
+  const climber = put(state, 'south-normal-3', 3, 8, 'over');
   const reach = E.computeReachableSquares(state, climber, 1);
-  assert.ok(reachableHas(reach, 6, 9, 'under'));
-  const path = E.findPath(state, climber, 6, 9, 'under');
+  assert.ok(reachableHas(reach, 3, 9, 'under'));
+  const path = E.findPath(state, climber, 3, 9, 'under');
   assert.equal(path[path.length - 1].level, 'under');
   assert.ok(path.some(s => s.transit && s.level === 'over'));
 
@@ -576,13 +576,30 @@ test('underground ladders, sneaker movement, and overground jails', () => {
   assert.equal(areas.length, 2);
 });
 
-test('underground ladders are mirrored on both sides and a climb ends the turn', () => {
+test('underground keeps two ladders per level and a climb ends the turn', () => {
   const state = E.createMatch('underground', 'human');
   const map = E.mapOf(state);
   const ladders = map.ladders.map(([c, r]) => [c, r]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  assert.equal(j(ladders), j([[3, 3], [3, 9], [6, 3], [6, 9]]));
+  assert.equal(j(ladders), j([[3, 9], [6, 3]]));
+  let ladderSquares = 0;
+  for (const level of ['over', 'under']) {
+    let onLevel = 0;
+    for (let c = 1; c <= map.cols; c++) {
+      for (let r = 1; r <= map.rows; r++) {
+        if (E.squareKind(map, c, r, level) === 'ladder') onLevel++;
+      }
+    }
+    assert.equal(onLevel, 2, level);
+    ladderSquares += onLevel;
+  }
+  assert.equal(ladderSquares, 4);
+  for (const [c, r] of [[6, 9], [3, 3]]) {
+    assert.notEqual(E.squareKind(map, c, r, 'over'), 'ladder');
+    assert.notEqual(E.squareKind(map, c, r, 'under'), 'ladder');
+    assert.equal(E.linkAt(map, c, r, 'over'), null);
+    assert.equal(E.linkAt(map, c, r, 'under'), null);
+  }
   for (const [c, r] of ladders) {
-    assert.ok(ladders.some(([mc, mr]) => mc === 9 - c && mr === r), 'missing mirror of ' + c + ',' + r);
     for (const level of ['over', 'under']) {
       assert.equal(E.squareKind(map, c, r, level), 'ladder', level + ' ' + c + ',' + r);
       const link = E.linkAt(map, c, r, level);
@@ -594,10 +611,10 @@ test('underground ladders are mirrored on both sides and a climb ends the turn',
   }
 
   state.pieces.forEach(p => { p.location = 'reserve'; });
-  const climber = put(state, 'south-normal-3', 6, 8, 'over');
+  const climber = put(state, 'south-normal-3', 3, 8, 'over');
   const reach = E.computeReachableSquares(state, climber, 6);
-  const landing = reach.find(s => s.col === 6 && s.row === 9 && s.level === 'under');
-  assert.ok(landing, 'right ladder is reachable');
+  const landing = reach.find(s => s.col === 3 && s.row === 9 && s.level === 'under');
+  assert.ok(landing, 'left ladder is reachable');
   assert.equal(landing.endsMove, true);
   assert.equal(landing.cost, 1);
   for (const sq of reach) {
@@ -606,37 +623,39 @@ test('underground ladders are mirrored on both sides and a climb ends the turn',
         'movement continued past a ladder to ' + sq.col + ',' + sq.row);
     }
   }
-  assert.ok(!reachableHas(reach, 6, 10, 'under'));
-  assert.ok(!reachableHas(reach, 5, 9, 'under'));
-  assert.ok(!reachableHas(reach, 7, 9, 'under'));
-  assert.ok(reachableHas(reach, 5, 8, 'over'), 'same-level steps still use the remaining allowance');
-  assert.ok(reachableHas(reach, 3, 9, 'under'), 'the mirrored left ladder is also in range');
+  assert.ok(!reachableHas(reach, 3, 10, 'under'));
+  assert.ok(!reachableHas(reach, 2, 9, 'under'));
+  assert.ok(!reachableHas(reach, 4, 9, 'under'));
+  assert.ok(!reachableHas(reach, 6, 9, 'under'));
+  assert.ok(!reachableHas(reach, 3, 3, 'under'));
+  assert.ok(reachableHas(reach, 4, 8, 'over'), 'same-level steps still use the remaining allowance');
 
-  const path = E.findPath(state, climber, 6, 9, 'under');
+  const path = E.findPath(state, climber, 3, 9, 'under');
   assert.ok(path);
   const landed = path.filter(s => !s.transit);
   assert.equal(landed.length, 1);
-  assert.equal(landed[0].col, 6);
+  assert.equal(landed[0].col, 3);
   assert.equal(landed[0].row, 9);
   assert.equal(landed[0].level, 'under');
-  assert.equal(E.findPath(state, climber, 6, 10, 'under'), null);
-  assert.equal(E.findPath(state, climber, 5, 9, 'under'), null);
+  assert.equal(E.findPath(state, climber, 3, 10, 'under'), null);
+  assert.equal(E.findPath(state, climber, 6, 9, 'under'), null);
 
-  const left = put(state, 'south-normal-4', 3, 2, 'under');
-  const leftReach = E.computeReachableSquares(state, left, 4);
-  assert.ok(reachableHas(leftReach, 3, 3, 'over'));
-  assert.ok(reachableHas(leftReach, 6, 3, 'over'), 'right-hand ladder on the same row');
-  for (const sq of leftReach) {
+  const right = put(state, 'south-normal-4', 6, 4, 'under');
+  const rightReach = E.computeReachableSquares(state, right, 4);
+  assert.ok(reachableHas(rightReach, 6, 3, 'over'));
+  assert.ok(!reachableHas(rightReach, 3, 3, 'over'));
+  assert.ok(!reachableHas(rightReach, 6, 9, 'over'));
+  for (const sq of rightReach) {
     if ((sq.level || 'over') === 'over') {
       assert.ok(ladders.some(([c, r]) => c === sq.col && r === sq.row),
         'climb continued onto ' + sq.col + ',' + sq.row);
       assert.equal(sq.endsMove, true);
     }
   }
-  assert.ok(!reachableHas(leftReach, 3, 4, 'over'));
-  assert.ok(!reachableHas(leftReach, 2, 3, 'over'));
+  assert.ok(!reachableHas(rightReach, 6, 2, 'over'));
+  assert.ok(!reachableHas(rightReach, 5, 3, 'over'));
 
-  const past = [{ col: 6, row: 10, level: 'under', cost: 2 }];
+  const past = [{ col: 3, row: 10, level: 'under', cost: 2 }];
   assert.equal(Bot.chooseDestination(state, climber, past, 'south'), null);
   const offered = reach.concat(past);
   const dest = Bot.chooseDestination(state, climber, offered, 'south');
