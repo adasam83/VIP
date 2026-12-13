@@ -580,3 +580,50 @@ Turns skip eliminated players. The last player with a VIP wins.
 Rescue, forced counter-fights, and movement otherwise follow §§3–5, with
 "your side of the river" meaning your own territory on this board.
 
+## 7. The Archer
+
+On a map with at least six legal setup squares for every side, the players
+may vote to add one extension piece each. One of those pieces is the
+**Archer**.
+
+The Archer carries **two arrows** for the whole game and may fire **at most
+one arrow per turn**, and only before moving. Firing is optional. The
+Archer may skip the shot and move, or fire and then move when the shot does
+not end the turn. With no arrows left, the Archer moves and fights as a
+normal piece (no movement modifier, no attack modifier).
+
+**Aim and armor.** The Archer rolls to aim: **1–3 misses**, and the turn
+ends with the arrow spent; **4–6 hits**. On a hit the target rolls: **1–2
+killed**, **3–5 sent to jail** (or that captive's reserve, if the jail is
+full), **6 armor** (the target stays). Killing a VIP with an arrow ends the
+game at once, the same as any other VIP capture. The VIP is not placed in
+a jail. An arrow loosed at an empty square on the line is spent, and the
+Archer may still move.
+
+**Range.** An arrow reaches **3 squares** along its line, or **2 squares**
+while the Archer itself is standing in a trench.
+
+- **Ruling:** only the square the Archer is standing on shortens the shot.
+  A trench beside the Archer, under the path, or under the target does not
+  change the range. A target standing in a trench cannot be shot at all
+  (see below).
+- **Ruling (straight line):** the arrow flies in a straight line in one of
+  the eight directions — horizontal, vertical, or diagonal. It does not
+  turn corners, and it is not limited to orthogonal lines. A target off
+  those lines (a knight's move, an L, or any other bend) is out of range.
+- Count one square per step along that line. A river is not a square the
+  arrow can stop on. Crossing it is free, in the same direction, as in
+  §3.2, and that hop is part of the step that entered the river.
+- The shot stops at the first square it cannot pass, and it does not
+  continue past that square:
+  - off the board, or off the part of the board that exists on that map;
+  - a maze wall on an orthogonal step;
+  - **Ruling (walled corners):** a diagonal step whose corner is touched by
+    a maze wall. Walls are thick, so the arrow cannot cut across a corner
+    a wall meets;
+  - a jail or any other square an arrow cannot cross;
+  - a piece. An enemy on the line and inside the range can be shot, and
+    the arrow stops on that enemy. A friendly piece stops the arrow. The
+    Magic Woman, and any piece standing in a trench, cannot be shot and
+    stop the arrow.
+

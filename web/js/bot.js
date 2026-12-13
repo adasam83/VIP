@@ -563,6 +563,8 @@
     };
   }
 
+  // `targets` is the engine's straight-line set: horizontal, vertical, and
+  // diagonal, range 3 (2 while the Archer stands in a trench). No other squares.
   function chooseArcherShot(state, piece, targets) {
     if (!E.canArcherFire(piece) || !targets || !targets.length) return null;
     const X = global.VIPExtensions;

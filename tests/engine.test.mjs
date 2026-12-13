@@ -1021,6 +1021,180 @@ test('archer range is 2 only while the archer stands in a trench', () => {
   beside.location = 'unplaced';
 });
 
+function raySquares(info) {
+  return info.rays.flatMap(ray => ray.squares.map(s => s.col + ',' + s.row));
+}
+
+function onRay(info, col, row) {
+  return raySquares(info).includes(col + ',' + row);
+}
+
+test('archer arrows fly in straight horizontal, vertical, and diagonal lines', () => {
+  const state = extMatch({ south: 'archer', north: 'warrior' });
+  const archer = put(state, 'south-archer-ext', 4, 2);
+  const empty = E.archerTargets(state, archer);
+  assert.equal(empty.range, 3);
+  const dirs = new Set(empty.rays.map(r => r.dc + ',' + r.dr));
+  assert.equal(dirs.size, 8);
+  [[0, 1], [1, 1], [1, 0], [1, -1], [0, -1], [-1, -1], [-1, 0], [-1, 1]].forEach(([dc, dr]) => {
+    assert.ok(dirs.has(dc + ',' + dr), 'missing direction ' + dc + ',' + dr);
+  });
+  const line = (dc, dr) => empty.rays.find(r => r.dc === dc && r.dr === dr);
+  const coords = ray => ray.squares.map(s => [s.col, s.row]);
+  assert.equal(j(coords(line(1, 0))), j([[5, 2], [6, 2], [7, 2]]));
+  assert.equal(j(coords(line(0, 1))), j([[4, 3], [4, 4], [4, 5]]));
+  assert.equal(j(coords(line(1, 1))), j([[5, 3], [6, 4], [7, 5]]));
+  assert.ok(!onRay(empty, 8, 2), 'four squares east is out of range');
+  assert.ok(!onRay(empty, 6, 3), 'a knight move is not a straight line');
+  assert.ok(!onRay(empty, 5, 4), 'an L is not a straight line');
+  empty.rays.forEach(ray => {
+    ray.squares.forEach(sq => {
+      const dc = sq.col - archer.col;
+      const dr = sq.row - archer.row;
+      assert.ok(sq.col >= 1 && sq.col <= 8 && sq.row >= 1 && sq.row <= 11);
+      if (ray.dc === 0) assert.equal(sq.col, archer.col);
+      else if (ray.dr === 0) assert.equal(sq.row, archer.row);
+      else assert.equal(Math.abs(dc), Math.abs(dr));
+      assert.equal(Math.sign(dc), ray.dc);
+      assert.equal(Math.sign(dr), ray.dr);
+    });
+  });
+
+  const vertical = put(state, 'north-normal-3', 4, 5);
+  const horizontal = put(state, 'north-doctor-1', 7, 2);
+  const diagonal = put(state, 'north-sneaker-2', 7, 5);
+  const bend = put(state, 'north-normal-4', 6, 3);
+  const tooFar = put(state, 'north-vip-0', 8, 2);
+  const aimed = E.archerTargets(state, archer);
+  const hitIds = aimed.targets.map(t => t.enemy.id).sort();
+  assert.equal(j(hitIds), j([vertical.id, horizontal.id, diagonal.id].sort()));
+  assert.ok(aimed.targets.every(t => t.squares.every(s => s.col !== bend.col || s.row !== bend.row)));
+  assert.equal(E.resolveArcherShot(state, archer, bend, 6, 1).reason, 'out-of-range');
+  assert.equal(E.resolveArcherShot(state, archer, tooFar, 6, 1).reason, 'out-of-range');
+  assert.equal(archer.bulletsRemaining, 2);
+  assert.equal(bend.location, 'board');
+  const killed = E.resolveArcherShot(state, archer, diagonal, 6, 1);
+  assert.equal(killed.result, 'killed');
+  assert.equal(diagonal.location, 'dead');
+  assert.equal(archer.bulletsRemaining, 1);
+
+  X.prepareTurn(state, 'south');
+  state.trenches.push({ sourceId: 'stand', team: 'south', col: 4, row: 2, level: 'over' });
+  const nearDiag = put(state, 'north-warrior-ext', 6, 4);
+  const shortened = E.archerTargets(state, archer);
+  assert.equal(shortened.range, 2);
+  assert.ok(shortened.targets.some(t => t.enemy.id === nearDiag.id));
+  assert.ok(onRay(shortened, 4, 4));
+  assert.ok(onRay(shortened, 6, 4));
+  assert.ok(!shortened.targets.some(t => t.enemy.id === vertical.id));
+  assert.ok(!shortened.targets.some(t => t.enemy.id === horizontal.id));
+  assert.ok(!onRay(shortened, 4, 5));
+  assert.ok(!onRay(shortened, 7, 2));
+  assert.ok(!onRay(shortened, 7, 5));
+  assert.ok(!onRay(shortened, 6, 3));
+  assert.equal(E.resolveArcherShot(state, archer, vertical, 6, 1).reason, 'out-of-range');
+  assert.equal(archer.bulletsRemaining, 1);
+
+  const blockedLine = extMatch({ south: 'archer', north: 'warrior' });
+  const bow = put(blockedLine, 'south-archer-ext', 4, 2);
+  put(blockedLine, 'south-normal-3', 5, 3);
+  const behind = put(blockedLine, 'north-normal-3', 7, 5);
+  assert.ok(!E.archerTargets(blockedLine, bow).targets.some(t => t.enemy.id === behind.id));
+  assert.equal(E.resolveArcherShot(blockedLine, bow, behind, 6, 1).reason, 'out-of-range');
+  assert.equal(bow.bulletsRemaining, 2);
+
+  const immortal = extMatch({ south: 'archer', north: 'magic-woman' });
+  const bow2 = put(immortal, 'south-archer-ext', 4, 2);
+  const woman = put(immortal, 'north-magic-woman-ext', 6, 4);
+  const past = put(immortal, 'north-normal-3', 7, 5);
+  assert.ok(!E.archerTargets(immortal, bow2).targets.some(t => t.enemy.id === woman.id));
+  assert.ok(!E.archerTargets(immortal, bow2).targets.some(t => t.enemy.id === past.id));
+  const dug = put(immortal, 'north-normal-4', 5, 2);
+  immortal.trenches.push({ sourceId: 'dug', team: 'north', col: 5, row: 2, level: 'over' });
+  const pastEast = put(immortal, 'north-doctor-1', 7, 2);
+  assert.ok(!E.archerTargets(immortal, bow2).targets.some(t => t.enemy.id === dug.id));
+  assert.ok(!E.archerTargets(immortal, bow2).targets.some(t => t.enemy.id === pastEast.id));
+
+  const edge = extMatch({ south: 'archer', north: 'normal' });
+  const corner = put(edge, 'south-archer-ext', 1, 1);
+  E.archerTargets(edge, corner).rays.forEach(ray => {
+    assert.ok(!(ray.dc < 0 || ray.dr < 0), 'no ray leaves the board from (1,1) toward ' + ray.dc + ',' + ray.dr);
+    ray.squares.forEach(sq => {
+      assert.ok(sq.col >= 1 && sq.row >= 1);
+    });
+  });
+
+  const maze = E.createMatch('maze', 'human', {
+    extensionsEnabled: true,
+    picks: { south: 'archer', north: 'warrior' },
+  });
+  const map = E.mapOf(maze);
+  const sniper = put(maze, 'south-archer-ext', 1, 11);
+  const walled = put(maze, 'north-normal-3', 1, 10);
+  assert.equal(E.wallBetween(map, 1, 11, 1, 10), true);
+  assert.ok(!E.archerTargets(maze, sniper).targets.some(t => t.enemy.id === walled.id));
+  assert.equal(E.resolveArcherShot(maze, sniper, walled, 6, 1).reason, 'out-of-range');
+  assert.equal(sniper.bulletsRemaining, 2);
+  sniper.col = 2;
+  sniper.row = 11;
+  walled.col = 1;
+  walled.row = 10;
+  assert.ok(!E.archerTargets(maze, sniper).targets.some(t => t.enemy.id === walled.id), 'diagonal cannot cut a walled corner');
+
+  walled.location = 'unplaced';
+  let openDiag = null;
+  for (let c = 1; c <= 8 && !openDiag; c++) {
+    for (let r = 1; r <= 11 && !openDiag; r++) {
+      if (!E.inBoard(map, c, r)) continue;
+      sniper.col = c;
+      sniper.row = r;
+      const ray = E.archerTargets(maze, sniper).rays.find(candidate =>
+        candidate.dc !== 0 && candidate.dr !== 0 && candidate.squares.length > 0);
+      if (!ray) continue;
+      const dest = ray.squares[ray.squares.length - 1];
+      openDiag = { c, r, destC: dest.col, destR: dest.row };
+    }
+  }
+  assert.ok(openDiag, 'maze has a clear diagonal');
+  sniper.col = openDiag.c;
+  sniper.row = openDiag.r;
+  walled.location = 'board';
+  walled.col = openDiag.destC;
+  walled.row = openDiag.destR;
+  assert.ok(E.archerTargets(maze, sniper).targets.some(t => t.enemy.id === walled.id), 'clear diagonal is in range');
+});
+
+test('CPU archer uses the same straight-line targets', () => {
+  const state = extMatch({ south: 'archer', north: 'warrior' });
+  const archer = put(state, 'south-archer-ext', 4, 2);
+  const bend = put(state, 'north-normal-3', 6, 3);
+  assert.equal(Bot.chooseArcherShot(state, archer, E.archerTargets(state, archer).targets), null);
+
+  const diag = put(state, 'north-normal-4', 6, 4);
+  const shot = Bot.chooseArcherShot(state, archer, E.archerTargets(state, archer).targets);
+  assert.equal(shot.enemy.id, diag.id);
+
+  diag.location = 'unplaced';
+  const ortho = put(state, 'north-doctor-1', 4, 4);
+  const vip = put(state, 'north-vip-0', 7, 5);
+  const prefer = Bot.chooseArcherShot(state, archer, E.archerTargets(state, archer).targets);
+  assert.equal(prefer.enemy.id, vip.id);
+  assert.ok(E.archerTargets(state, archer).targets.some(t => t.enemy.id === ortho.id));
+  assert.ok(!E.archerTargets(state, archer).targets.some(t => t.enemy.id === bend.id));
+
+  state.trenches.push({ sourceId: 'stand', team: 'south', col: 4, row: 2, level: 'over' });
+  vip.location = 'unplaced';
+  ortho.location = 'unplaced';
+  diag.location = 'board';
+  diag.col = 7;
+  diag.row = 5;
+  assert.equal(Bot.chooseArcherShot(state, archer, E.archerTargets(state, archer).targets), null);
+  diag.col = 6;
+  diag.row = 4;
+  const fromTrench = Bot.chooseArcherShot(state, archer, E.archerTargets(state, archer).targets);
+  assert.equal(fromTrench.enemy.id, diag.id);
+});
+
 test('trench occupants and the Magic Woman cannot be attacked, shot, or captured', () => {
   const state = extMatch({ south: 'warrior', north: 'magic-woman' });
   const warrior = put(state, 'south-warrior-ext', 4, 3);
