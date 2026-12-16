@@ -477,10 +477,14 @@ try {
   const marked = new Set(shown.cells.map(c => c.col + ',' + c.row));
   const expected = new Set(shown.rays.flat());
   assert.deepEqual(marked, expected);
-  assert.ok(marked.has('4,5') && marked.has('7,2') && marked.has('7,5'));
-  assert.ok(!marked.has('6,3'), 'L-shaped square is not highlighted');
+  assert.ok(marked.has('4,5') && marked.has('7,2') && marked.has('6,3'));
+  assert.ok(marked.has('5,4'), 'a square reached by turning is highlighted');
+  assert.ok(!marked.has('7,5'), 'a long diagonal is outside the 3-step budget');
   assert.ok(!marked.has('8,2'), 'distance 4 is not highlighted');
-  assert.ok(!marked.has('5,4'), 'bent square is not highlighted');
+  shown.cells.forEach(cell => {
+    const dist = Math.abs(cell.col - 4) + Math.abs(cell.row - 2);
+    assert.ok(dist >= 1 && dist <= 3, cell.col + ',' + cell.row + ' is outside 3 orthogonal steps');
+  });
   for (const key of shown.targets) {
     const cell = shown.cells.find(c => c.col + ',' + c.row === key);
     assert.ok(cell && cell.fight, key + ' enemy square is clickable');
@@ -492,7 +496,7 @@ try {
   const bulletsBefore = await page.evaluate(() => (
     window.__VIP_DEBUG__.state.pieces.find(p => p.id === 'south-archer-ext').bulletsRemaining
   ));
-  await page.click('[data-piece-id="north-normal-4"]');
+  await page.click('[data-piece-id="north-sneaker-2"]');
   await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 80)));
   const bulletsAfterBend = await page.evaluate(() => (
     window.__VIP_DEBUG__.state.pieces.find(p => p.id === 'south-archer-ext').bulletsRemaining
@@ -518,7 +522,7 @@ try {
 
   await page.click('[data-piece-id="south-archer-ext"]');
   await page.waitForSelector('.square.attack-range.fight-target');
-  await page.click('[data-piece-id="north-sneaker-2"]');
+  await page.click('[data-piece-id="north-normal-4"]');
   await page.waitForFunction(() => {
     const ui = window.__VIP_DEBUG__.ui;
     const archer = window.__VIP_DEBUG__.state.pieces.find(p => p.id === 'south-archer-ext');
@@ -534,7 +538,7 @@ try {
     pieces: [
       { id: 'south-archer-ext', col: 4, row: 2 },
       { id: 'north-normal-3', col: 4, row: 5 },
-      { id: 'north-doctor-1', col: 6, row: 4 },
+      { id: 'north-doctor-1', col: 5, row: 3 },
       { id: 'north-normal-4', col: 7, row: 5 },
     ],
     trenches: [{ col: 4, row: 2, team: 'south' }],
@@ -552,9 +556,15 @@ try {
   });
   assert.equal(trenchRange.range, 2);
   assert.ok(trenchRange.keys.includes('4,4'));
-  assert.ok(trenchRange.fights.includes('6,4'));
+  assert.ok(trenchRange.fights.includes('5,3'), 'a 2-step turn is in range from a trench');
   assert.ok(!trenchRange.keys.includes('4,5'));
+  assert.ok(!trenchRange.keys.includes('6,4'), 'a diagonal two squares away is four orthogonal steps');
   assert.ok(!trenchRange.keys.includes('7,5'));
+  trenchRange.keys.forEach(key => {
+    const [c, r] = key.split(',').map(Number);
+    const dist = Math.abs(c - 4) + Math.abs(r - 2);
+    assert.ok(dist >= 1 && dist <= 2, key + ' is outside the trench budget');
+  });
   assert.equal(errors.length, 0, errors.join('\n'));
 
   console.log('UI smoke passed (' + base + ')');

@@ -641,33 +641,39 @@ ends with the arrow spent; **4–6 hits**. On a hit the target rolls: **1–2
 killed**, **3–5 sent to jail** (or that captive's reserve, if the jail is
 full), **6 armor** (the target stays). Killing a VIP with an arrow ends the
 game at once, the same as any other VIP capture. The VIP is not placed in
-a jail. An arrow loosed at an empty square on the line is spent, and the
+a jail. An arrow loosed at an empty square in range is spent, and the
 Archer may still move.
 
-**Range.** An arrow reaches **3 squares** along its line, or **2 squares**
-while the Archer itself is standing in a trench.
+**Range.** An arrow reaches any square within **3 steps**, or **2 steps**
+while the Archer itself is standing in a trench. A step is an orthogonal
+move, the same as §3.2: up, down, left, or right. The path may turn
+corners. It never takes a diagonal step.
 
 - **Ruling:** only the square the Archer is standing on shortens the shot.
   A trench beside the Archer, under the path, or under the target does not
   change the range. A target standing in a trench cannot be shot at all
-  (see below).
-- **Ruling (straight line):** the arrow flies in a straight line in one of
-  the eight directions — horizontal, vertical, or diagonal. It does not
-  turn corners, and it is not limited to orthogonal lines. A target off
-  those lines (a knight's move, an L, or any other bend) is out of range.
-- Count one square per step along that line. A river is not a square the
-  arrow can stop on. Crossing it is free, in the same direction, as in
-  §3.2, and that hop is part of the step that entered the river.
-- The shot stops at the first square it cannot pass, and it does not
-  continue past that square:
+  (see below). Movement bonuses (War Horn, the Magic Woman) do not add
+  steps to an arrow.
+- **Ruling (same path as movement):** count one square per orthogonal
+  step. The arrow may turn. It does not stop just because a square is
+  adjacent to an enemy — that interrupt applies to a walking piece (§3.2),
+  not to an arrow. A river is not a square the arrow can stop on. Crossing
+  it is free, in the same direction, as in §3.2, and that hop is part of
+  the step that entered the river. Walls, jails, sneaker areas the Archer
+  cannot enter, and every other impassable square block the arrow exactly
+  as they block the Archer's movement. Lava can be entered and ends the
+  path, the same as a move onto lava. A volcano square does not block an
+  arrow and does not roll a hazard die. A ladder spends the step and ends
+  the path, the same as a climb.
+- The path cannot enter a square the Archer could not move through, and
+  it does not continue past a square that stops it:
   - off the board, or off the part of the board that exists on that map;
-  - a maze wall on an orthogonal step;
-  - **Ruling (walled corners):** a diagonal step whose corner is touched by
-    a maze wall. Walls are thick, so the arrow cannot cut across a corner
-    a wall meets;
-  - a jail or any other square an arrow cannot cross;
-  - a piece. An enemy on the line and inside the range can be shot, and
-    the arrow stops on that enemy. A friendly piece stops the arrow. The
-    Magic Woman, and any piece standing in a trench, cannot be shot and
-    stop the arrow.
+  - a maze wall on the edge being crossed;
+  - a jail, a forbidden sneaker area, or any other impassable square;
+  - lava, once entered;
+  - a piece. An attackable enemy on a square the path can reach is a
+    target, and the arrow stops on that enemy. A friendly piece blocks
+    the square. The Magic Woman, and any piece standing in a trench,
+    cannot be shot and block the square. Another orthogonal route may
+    go around a blocked square when it still fits in the step budget.
 
