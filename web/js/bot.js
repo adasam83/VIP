@@ -580,14 +580,23 @@
     };
   }
 
-  // `targets` is the engine's straight-line set: horizontal, vertical, and
-  // diagonal, range 3 (2 while the Archer stands in a trench). No other squares.
+  // `targets` is the engine's movement-path set: orthogonal steps that may
+  // turn, same blocking and terrain as movement, range 3 (2 while the Archer
+  // stands in a trench). Listed nearest-first. No other squares.
   function chooseArcherShot(state, piece, targets) {
     if (!E.canArcherFire(piece) || !targets || !targets.length) return null;
     const X = global.VIPExtensions;
     const open = targets.filter(t => t.enemy && !(X && X.isUnattackable(state, t.enemy)));
     if (!open.length) return null;
-    return open.find(t => t.enemy.type === 'vip') || open[0];
+    const vip = open.find(t => t.enemy.type === 'vip');
+    if (vip) return vip;
+    let best = open[0];
+    for (let i = 1; i < open.length; i++) {
+      const cost = open[i].cost == null ? Infinity : open[i].cost;
+      const bestCost = best.cost == null ? Infinity : best.cost;
+      if (cost < bestCost) best = open[i];
+    }
+    return best;
   }
 
   function chooseItemUse(state, team, random01) {

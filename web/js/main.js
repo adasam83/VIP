@@ -1433,8 +1433,9 @@
       syncTokens();
       dom.turnHint.textContent = describePiece(piece) + ' has ' + piece.bulletsRemaining
         + ' arrow' + (piece.bulletsRemaining === 1 ? '' : 's') + ' left (max 1 this turn). '
-        + 'Gray squares are a straight shot — horizontal, vertical, or diagonal — out to '
-        + range + (range === 2 ? ' (trench)' : '') + '. Click an enemy there to fire, or skip and move.';
+        + 'Gray squares are within ' + range + ' orthogonal steps'
+        + (range === 2 ? ' (trench)' : '') + ' — the path may turn, the same way a piece moves. '
+        + 'Click an enemy there to fire, or skip and move.';
       dom.fireBtn.classList.remove('hidden');
       dom.skipFireBtn.classList.remove('hidden');
       dom.rollMoveBtn.classList.add('hidden');
@@ -1480,7 +1481,7 @@
     dom.skipFireBtn.classList.remove('hidden');
     const range = ui.shotInfo.range;
     dom.turnHint.textContent = ui.shotInfo.targets.length
-      ? 'Click a gray square to fire (straight line, range ' + range + '). One arrow this turn. Misses (1–3) end the turn.'
+      ? 'Click a gray square to fire (up to ' + range + ' steps, may turn). One arrow this turn. Misses (1–3) end the turn.'
       : 'No one to shoot. Skip firing and move, or click a gray square to loose the arrow.';
   }
 
@@ -1500,7 +1501,8 @@
     dom.fireBtn.classList.add('hidden');
     dom.skipFireBtn.classList.add('hidden');
     ui.mode = 'resolving';
-    const shotResult = await runArcherShot(piece, ray.enemy || null);
+    const enemy = sq.enemyId ? getPiece(sq.enemyId) : (ray.enemy || null);
+    const shotResult = await runArcherShot(piece, enemy);
     if (state.phase === 'gameover') { showGameOver(); return; }
     if (!shotResult || !shotResult.ok) {
       await offerEndTurn('That shot cannot be taken.');

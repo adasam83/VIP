@@ -10,12 +10,6 @@
   const SOUTH = 'south', NORTH = 'north', WEST = 'west', EAST = 'east';
   const TYPES = ['vip', 'doctor', 'sneaker', 'normal'];
   const NEIGHBOR_ORDER = [[0, 1], [1, 0], [0, -1], [-1, 0]]; // N, E, S, W (row+ is north on 8×11)
-  // Archer arrows only. Movement stays on NEIGHBOR_ORDER.
-  // N, NE, E, SE, S, SW, W, NW — straight lines, no bends.
-  const ARCHER_DIRS = [
-    [0, 1], [1, 1], [1, 0], [1, -1],
-    [0, -1], [-1, -1], [-1, 0], [-1, 1],
-  ];
 
   const CLASSIC = Maps.BY_ID.classic;
   const COLS = CLASSIC.cols;
@@ -214,21 +208,6 @@
     return map.walls.has(wk(c1, r1, c2, r2));
   }
 
-  // Orthogonal steps stop on the wall between the two squares. A diagonal
-  // step crosses the corner where four squares meet; a thick maze wall that
-  // touches that corner blocks the arrow, so it cannot cut across the wall.
-  function losBlocked(map, c1, r1, c2, r2) {
-    const dc = c2 - c1;
-    const dr = r2 - r1;
-    if (dc !== 0 && dr !== 0) {
-      return wallBetween(map, c1, r1, c2, r1)
-        || wallBetween(map, c1, r1, c1, r2)
-        || wallBetween(map, c2, r1, c2, r2)
-        || wallBetween(map, c1, r2, c2, r2);
-    }
-    return wallBetween(map, c1, r1, c2, r2);
-  }
-
   function wallsAround(map, col, row) {
     return {
       plus: wallBetween(map, col, row, col, row + 1),
@@ -423,7 +402,10 @@
   // One orthogonal step, including free river hops and portal/ladder redirects.
   // Returns null when the step is illegal. Assault steps land on the entrance
   // and carry an `assault` payload (the far square is occupied by an enemy).
-  function stepFrom(state, piece, from, dc, dr) {
+  // `forArrow` lets the step end on an attackable enemy. Friends and
+  // unattackable pieces still block, and movement (forArrow omitted) never
+  // lands on an occupied square.
+  function stepFrom(state, piece, from, dc, dr, forArrow) {
     const map = mapOf(state);
     const level = from.level || 'over';
     let nc = from.col + dc;
@@ -466,7 +448,13 @@
     }
 
     if (terrainBlocks(state, piece, nc, nr, level)) return null;
-    if (getPieceAt(state, nc, nr, level)) return null;
+    const occ = getPieceAt(state, nc, nr, level);
+    if (occ) {
+      if (!forArrow) return null;
+      if (occ.team === piece.team || occ.id === piece.id) return null;
+      if (global.VIPExtensions && global.VIPExtensions.isUnattackable(state, occ)) return null;
+      return { col: nc, row: nr, level, enemy: occ };
+    }
     return { col: nc, row: nr, level };
   }
 
@@ -1091,7 +1079,9 @@
     return extensionAvailability(mapId).byTeam[team] || 0;
   }
 
-  // Steps along one straight line. 3, or 2 only while the shooter stands in a trench.
+  // Orthogonal steps, same budget a move would spend. 3, or 2 only while
+  // the shooter stands in a trench. War Horn and the Magic Woman do not
+  // add arrow steps.
   function archerRange(state, piece) {
     if (global.VIPExtensions && global.VIPExtensions.shooterInTrench(state, piece)) return 2;
     return 3;
@@ -1102,70 +1092,73 @@
       (piece.bulletsRemaining || 0) > 0 && (piece.shotsThisTurn || 0) < 1);
   }
 
-  function bulletAdvance(state, piece, from, dc, dr) {
+  // Squares an arrow can reach in at most `allowance` movement steps.
+  // The walk uses stepFrom: orthogonal only, corners allowed, river hops
+  // free, walls and impassable terrain block. It does not stop merely for
+  // standing beside an enemy. An attackable enemy is a final step. A friend
+  // or an unattackable piece blocks the square. Lava, a ladder, and an
+  // assault end the path the same way a move would.
+  function exploreArrowSquares(state, piece, allowance) {
     const map = mapOf(state);
-    const level = from.level || 'over';
-    let nc = from.col + dc;
-    let nr = from.row + dr;
-    if (losBlocked(map, from.col, from.row, nc, nr)) return null;
-    if (!inBoard(map, nc, nr) && !isCenter(map, nc, nr) && !isHopRiver(map, nc, nr)) return null;
-    if (isCenter(map, nc, nr) || isHopRiver(map, nc, nr)) {
-      let guard = 0;
-      while ((isCenter(map, nc, nr) || isHopRiver(map, nc, nr)) && guard++ < 8) {
-        const pc = nc;
-        const pr = nr;
-        nc += dc;
-        nr += dr;
-        if (losBlocked(map, pc, pr, nc, nr)) return null;
+    const start = { col: piece.col, row: piece.row, level: piece.level || 'over' };
+    const seen = new Set([nodeKey(start)]);
+    const squares = [];
+    const q = [{ col: start.col, row: start.row, level: start.level, cost: 0, terminal: false }];
+    while (q.length) {
+      const node = q.shift();
+      if (node.terminal || node.cost >= allowance) continue;
+      for (const [dc, dr] of NEIGHBOR_ORDER) {
+        const landed = stepFrom(state, piece, node, dc, dr, true);
+        if (!landed) continue;
+        const key = nodeKey(landed);
+        if (seen.has(key)) continue;
+        const cost = node.cost + 1;
+        if (cost > allowance) continue;
+        seen.add(key);
+        const enemy = landed.enemy
+          || (landed.assault && state.pieces.find(p => p.id === landed.assault.enemyId))
+          || null;
+        const terminal = !!(enemy || landed.assault || landed.endsMove || isLava(map, landed.col, landed.row));
+        const rec = {
+          col: landed.col,
+          row: landed.row,
+          level: landed.level,
+          cost: cost,
+          enemy: enemy,
+          terminal: terminal,
+        };
+        squares.push(rec);
+        if (!terminal) q.push(rec);
       }
     }
-    if (!inBoard(map, nc, nr)) return null;
-    if (isSolidRiver(map, nc, nr) || isHopRiver(map, nc, nr) || isCenter(map, nc, nr)) return null;
-    const occ = getPieceAt(state, nc, nr, level);
-    if (occ) {
-      if (global.VIPExtensions && global.VIPExtensions.isUnattackable(state, occ)) {
-        return { blocked: true, unattackable: true };
-      }
-      if (occ.team === piece.team || occ.id === piece.id) return { blocked: true };
-      return { col: nc, row: nr, level: level, enemy: occ };
-    }
-    if (terrainBlocks(state, piece, nc, nr, level)) return { blocked: true };
-    return { col: nc, row: nr, level: level };
+    return squares;
   }
 
   function archerTargets(state, piece) {
     const range = archerRange(state, piece);
-    const origin = { col: piece.col, row: piece.row, level: piece.level || 'over' };
     const rays = [];
     const targets = [];
     if (!piece || piece.location !== 'board') return { range: range, rays: rays, targets: targets };
-    for (const [dc, dr] of ARCHER_DIRS) {
-      const squares = [];
-      let cursor = origin;
-      let enemy = null;
-      for (let step = 0; step < range; step++) {
-        const next = bulletAdvance(state, piece, cursor, dc, dr);
-        if (!next || next.blocked) break;
-        squares.push({
-          col: next.col, row: next.row, level: next.level,
-          enemyId: next.enemy ? next.enemy.id : null,
-        });
-        if (next.enemy) { enemy = next.enemy; break; }
-        cursor = next;
-      }
-      if (!squares.length) continue;
-      const ray = { dc: dc, dr: dr, squares: squares, enemy: enemy };
-      rays.push(ray);
-      if (enemy) {
-        targets.push({
-          enemy: enemy,
-          col: enemy.col,
-          row: enemy.row,
-          level: enemy.level || 'over',
-          squares: squares,
-        });
-      }
-    }
+    const found = exploreArrowSquares(state, piece, range);
+    const squares = found.map(s => ({
+      col: s.col,
+      row: s.row,
+      level: s.level,
+      cost: s.cost,
+      enemyId: s.enemy ? s.enemy.id : null,
+    }));
+    found.forEach(s => {
+      if (!s.enemy) return;
+      targets.push({
+        enemy: s.enemy,
+        col: s.col,
+        row: s.row,
+        level: s.level,
+        cost: s.cost,
+        squares: squares,
+      });
+    });
+    if (squares.length) rays.push({ dc: 0, dr: 0, squares: squares, enemy: null });
     return { range: range, rays: rays, targets: targets };
   }
 
