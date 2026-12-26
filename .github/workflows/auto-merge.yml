@@ -1,0 +1,35 @@
+name: Auto-merge internal pull requests
+
+on:
+  pull_request:
+    branches: ["main"]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+concurrency:
+  group: "auto-merge-${{ github.event.pull_request.number }}"
+  cancel-in-progress: true
+
+jobs:
+  auto-merge:
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+      - name: Merge pull request
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          if gh pr merge "$PR_NUMBER" --repo "$REPO" --squash --delete-branch; then
+            gh workflow run pages.yml --repo "$REPO" --ref main
+          elif gh pr merge "$PR_NUMBER" --repo "$REPO" --auto --squash --delete-branch; then
+            echo "Auto-merge enabled; pages.yml was not dispatched because the pull request has not merged yet."
+          else
+            echo "PR #$PR_NUMBER is not currently mergeable (e.g. merge conflicts)."
+          fi

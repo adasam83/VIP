@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>VIP</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23e0a336'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -11,6 +12,9 @@
 
   <header id="topbar">
     <h1>VIP</h1>
+    <div id="mapChip" class="map-chip"></div>
+    <div id="extChip" class="ext-chip hidden"></div>
+    <div id="buffLine" class="buff-line hidden"></div>
     <div id="turnIndicator" class="turn-indicator"></div>
     <div id="statusLine" class="status-line"></div>
     <div class="topbar-actions">
@@ -20,17 +24,37 @@
   </header>
 
   <main id="mainArea">
-    <section id="boardWrap" class="board-wrap">
-      <div id="board" class="board"></div>
-      <div id="tokensLayer" class="tokens-layer"></div>
+    <section id="voteStage" class="vote-stage hidden">
+      <h2 id="voteTitle">Choose a map</h2>
+      <p id="voteHint" class="hint">Both players pick a map. A matching vote wins; otherwise a coin flip chooses one of the two.</p>
+      <div id="voteGrid" class="vote-grid"></div>
+    </section>
 
-      <div id="reserveNorthCorner" class="reserve-panel corner-tl">
+    <section id="extStage" class="vote-stage hidden">
+      <h2 id="extTitle">Extensions</h2>
+      <p id="extHint" class="hint"></p>
+      <p id="extBanner" class="ext-banner hidden"></p>
+      <div id="extChoices" class="ext-choices"></div>
+    </section>
+
+    <section id="boardWrap" class="board-wrap">
+      <div id="boardsMount" class="boards"></div>
+
+      <div class="reserve-panel corner-tl" data-reserve="south">
         <div class="reserve-title">South Reserve</div>
         <div class="reserve-list" id="reserveSouthList"></div>
       </div>
-      <div id="reserveSouthCorner" class="reserve-panel corner-br">
+      <div class="reserve-panel corner-br" data-reserve="north">
         <div class="reserve-title">North Reserve</div>
         <div class="reserve-list" id="reserveNorthList"></div>
+      </div>
+      <div class="reserve-panel corner-bl hidden" data-reserve="west">
+        <div class="reserve-title">West Reserve</div>
+        <div class="reserve-list" id="reserveWestList"></div>
+      </div>
+      <div class="reserve-panel corner-tr hidden" data-reserve="east">
+        <div class="reserve-title">East Reserve</div>
+        <div class="reserve-list" id="reserveEastList"></div>
       </div>
     </section>
 
@@ -46,23 +70,14 @@
 
       <div id="setupPanel" class="panel hidden">
         <h2 id="setupTitle">Setup</h2>
-        <p class="hint">Place all 5 pieces on your home row. Click a piece below, then click a highlighted square.</p>
+        <p id="setupHint" class="hint">Place all 5 pieces on your home row. Click a piece below, then click a highlighted square.</p>
         <div id="setupTray" class="tray"></div>
         <button id="confirmSetupBtn" class="btn btn-primary" disabled>Confirm Setup</button>
       </div>
 
       <div id="rollOffPanel" class="panel hidden">
         <h2>Roll to See Who Goes First</h2>
-        <div class="dice-row">
-          <div class="die-slot">
-            <div class="die-label">South</div>
-            <div id="dieSouth" class="die"></div>
-          </div>
-          <div class="die-slot">
-            <div class="die-label">North</div>
-            <div id="dieNorth" class="die"></div>
-          </div>
-        </div>
+        <div id="rollOffDice" class="dice-row"></div>
         <p id="rollOffMsg" class="hint"></p>
         <button id="rollOffBtn" class="btn btn-primary">Roll!</button>
       </div>
@@ -78,12 +93,19 @@
         </div>
 
         <div id="actionButtons" class="action-buttons">
+          <button id="fireBtn" class="btn btn-primary hidden">Fire arrow</button>
+          <button id="skipFireBtn" class="btn hidden">Skip firing — move</button>
           <button id="rollMoveBtn" class="btn btn-primary hidden">Roll Movement Die</button>
           <button id="stayBtn" class="btn hidden">Stay (Don't Move)</button>
           <button id="rescueBtn" class="btn btn-primary hidden">Attempt Rescue</button>
           <button id="endTurnBtn" class="btn hidden">End Turn</button>
         </div>
 
+        <div id="itemPanel" class="item-panel hidden">
+          <h3>Item Finder</h3>
+          <p id="itemLockNote" class="hint"></p>
+          <div id="itemButtons" class="item-buttons"></div>
+        </div>
         <div id="logPanel" class="log-panel"></div>
       </div>
     </aside>
@@ -117,6 +139,32 @@
     </div>
   </div>
 
+  <div id="voteResultOverlay" class="overlay hidden">
+    <div class="overlay-box vote-result-box">
+      <h2 id="voteResultTitle">Map chosen</h2>
+      <p id="voteResultText"></p>
+      <div id="voteResultCards" class="vote-result-cards"></div>
+      <button id="voteGoBtn" class="btn btn-primary">Set up pieces</button>
+    </div>
+  </div>
+
+  <div id="extBlockedOverlay" class="overlay hidden">
+    <div class="overlay-box">
+      <h2>Extensions unavailable</h2>
+      <p id="extBlockedText"></p>
+      <button id="extBlockedBtn" class="btn btn-primary">Continue to setup</button>
+    </div>
+  </div>
+
+  <div id="extResultOverlay" class="overlay hidden">
+    <div class="overlay-box vote-result-box">
+      <h2 id="extResultTitle">Extensions</h2>
+      <p id="extResultText"></p>
+      <div id="extResultCards" class="vote-result-cards"></div>
+      <button id="extGoBtn" class="btn btn-primary">Continue</button>
+    </div>
+  </div>
+
   <div id="gameOverOverlay" class="overlay hidden">
     <div class="overlay-box">
       <h2 id="gameOverTitle">Game Over</h2>
@@ -134,7 +182,9 @@
 
 </div>
 
+<script src="js/maps.js"></script>
 <script src="js/engine.js"></script>
+<script src="js/extensions.js"></script>
 <script src="js/pieces-art.js"></script>
 <script src="js/bot.js"></script>
 <script src="js/main.js"></script>
